@@ -51,7 +51,7 @@ def run_pipeline():
             beats, cfg, topic.get("music_theme", "mystery_dark"), music_query, work_dir
         )
         final_mp4 = os.path.join(work_dir, "final_short.mp4")
-        compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4)
+        visual_sources = compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4)
 
         video_id = upload_scheduled_short(final_mp4, script, publish_at_iso, is_preview=is_preview)
 
@@ -75,9 +75,9 @@ def run_pipeline():
             )
 
         return jsonify({
-            "status": "success", "version": "v11.1", "slot_tag": slot_tag,
+            "status": "success", "version": "v12.0", "slot_tag": slot_tag,
             "publish_at_ist": publish_at_iso, "story_mode": topic["story_mode"],
-            "music_query": music_query, "bgm_source": bgm_source,
+            "music_query": music_query, "bgm_source": bgm_source, "visual_sources": visual_sources,
             "franchise": script["franchise"], "title": script["title"],
             "duration_sec": round(total_dur, 2), "queue_action": queue_action,
             "video_id": video_id, "url": f"https://youtube.com/shorts/{video_id}",
@@ -92,4 +92,4 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "version": "v11.1"}), 200
+    return jsonify({"status": "ok", "version": "v12.0"}), 200

@@ -3,8 +3,9 @@ import io
 import re
 import json
 import math
+import base64
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance, ImageOps
@@ -16,6 +17,9 @@ OVERSCAN_W, OVERSCAN_H = 810, 1440
 
 TMDB_API_KEY = os.environ.get("TMDB_API_KEY", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+CF_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+CF_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+
 HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
 
 
@@ -26,67 +30,10 @@ def _load_font(size):
     return ImageFont.load_default()
 
 
-def _fetch_tmdb_textless_stills(search_title, franchise):
-    """Fetch clean, textless HD movie/TV backdrops (iso_639_1 is None) so logo/title cards never pollute beats."""
-    if not TMDB_API_KEY:
-        return []
-    clean_urls, fallback_urls, seen = [], [], set()
-    queries = [search_title, franchise.split("(")[0].strip()]
-    for q in queries:
-        if not q:
-            continue
-        try:
-            r = requests.get("https://api.themoviedb.org/3/search/multi",
-                             params={"api_key": TMDB_API_KEY, "query": q, "include_adult": "false"}, timeout=6)
-            if r.status_code != 200:
-                continue
-            for item in r.json().get("results", [])[:3]:
-                mtype, mid = item.get("media_type"), item.get("id")
-                if mtype in ("movie", "tv") and mid:
-                    ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images",
-                                      params={"api_key": TMDB_API_KEY}, timeout=6)
-                    if ir.status_code == 200:
-                        for b in ir.json().get("backdrops", [])[:30]:
-                            fp = b.get("file_path")
-                            if not fp:
-                                continue
-                            u = f"https://image.tmdb.org/t/p/w1280{fp}"
-                            if u in seen:
-                                continue
-                            seen.add(u)
-                            if b.get("iso_639_1") is None:
-                                clean_urls.append(u)
-                            else:
-                                fallback_urls.append(u)
-            if len(clean_urls) >= 14:
-                break
-        except Exception:
-            continue
-    return (clean_urls + fallback_urls)[:24]
-
-
-def _extract_trailer_microclip(query, dur, out_mp4):
-    try:
-        raw_url = subprocess.check_output(
-            ["yt-dlp", "-g", "-f", "best[height<=720][ext=mp4]/best[height<=720]", f"ytsearch1:{query} official trailer"],
-            stderr=subprocess.DEVNULL, timeout=10
-        ).decode().strip().splitlines()[0]
-        if not raw_url.startswith("http"):
-            return False
-        subprocess.run([
-            "ffmpeg", "-y", "-ss", "00:00:25", "-t", f"{dur:.2f}", "-i", raw_url,
-            "-an", "-vf", f"scale=-2:{VIDEO_H},crop={VIDEO_W}:{VIDEO_H},fps={FPS},format=yuv420p",
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", out_mp4
-        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
-        return os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 30000
-    except Exception:
-        return False
-
-
 def _frame_image_9x16(img_bytes, out_jpg):
     src = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     w, h = src.size
-    if w / float(h) > 1.1:
+    if w / float(h) > 1.15:
         bg = ImageOps.fit(src, (OVERSCAN_W, OVERSCAN_H), method=Image.Resampling.LANCZOS)
         bg = ImageEnhance.Brightness(bg.filter(ImageFilter.GaussianBlur(radius=30))).enhance(0.40)
         fg_w = OVERSCAN_W
@@ -100,32 +47,122 @@ def _frame_image_9x16(img_bytes, out_jpg):
     return True
 
 
-def _generate_gemini_scene(prompt_text, out_jpg):
-    if not GEMINI_API_KEY:
+def _generate_flux_cloudflare(prompt_text, out_jpg):
+    """100% Free Forever AI Image Generation via Cloudflare Workers AI (FLUX.1 Schnell, 10k Neurons/day free)."""
+    if not (CF_ACCOUNT_ID and CF_API_TOKEN):
+        return False
+    url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    clean_prompt = (
+        f"{prompt_text}. Cinematic 35mm movie still, dramatic rim lighting, rich dark shadows, "
+        f"sharp focus on main subject, ultra detailed, photorealistic cinema aesthetic, "
+        f"strictly NO text, NO title letters, NO watermark, NO collage."
+    )[:1800]
+    try:
+        r = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {CF_API_TOKEN}", "Content-Type": "application/json"},
+            json={"prompt": clean_prompt, "steps": 6},
+            timeout=25,
+        )
+        if r.status_code != 200:
+            print(f"[CF FLUX ERR] HTTP {r.status_code}: {r.text[:180]}", flush=True)
+            return False
+        data = r.json()
+        b64_img = (data.get("result") or {}).get("image")
+        if b64_img:
+            return _frame_image_9x16(base64.b64decode(b64_img), out_jpg)
+    except Exception as e:
+        print(f"[CF FLUX EXC] {e}", flush=True)
+    return False
+
+
+def _fetch_tmdb_stills_for_entity(entity_title):
+    """Fetch textless HD stills/episode stills specifically for THIS beat's movie or TV series."""
+    if not TMDB_API_KEY or not entity_title:
+        return []
+    clean_urls, seen = [], set()
+    try:
+        r = requests.get(
+            "https://api.themoviedb.org/3/search/multi",
+            params={"api_key": TMDB_API_KEY, "query": entity_title, "include_adult": "false"},
+            timeout=6,
+        )
+        if r.status_code != 200:
+            return []
+        for item in r.json().get("results", [])[:2]:
+            mtype, mid = item.get("media_type"), item.get("id")
+            if mtype not in ("movie", "tv") or not mid:
+                continue
+            ir = requests.get(
+                f"https://api.themoviedb.org/3/{mtype}/{mid}/images",
+                params={"api_key": TMDB_API_KEY},
+                timeout=6,
+            )
+            if ir.status_code == 200:
+                for b in ir.json().get("backdrops", [])[:12]:
+                    if b.get("iso_639_1") is None and b.get("file_path"):
+                        u = f"https://image.tmdb.org/t/p/w1280{b['file_path']}"
+                        if u not in seen:
+                            seen.add(u)
+                            clean_urls.append(u)
+            if len(clean_urls) >= 6:
+                break
+    except Exception as e:
+        print(f"[TMDB ENTITY ERR] {entity_title}: {e}", flush=True)
+    return clean_urls[:6]
+
+
+def _extract_yt_scene_still(scene_query, out_jpg):
+    """Grab a real HD frame directly from a matching YouTube movie/series scene clip via yt-dlp."""
+    if not scene_query:
         return False
     try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
-        styled = f"{prompt_text}. Cinematic 3D film still, dramatic lighting, vertical 9:16 composition, crisp detail, zero text, zero watermark."
-        resp = client.models.generate_content(
-            model="gemini-2.5-flash-image",
-            contents=styled,
-            config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
+        raw_url = subprocess.check_output(
+            ["yt-dlp", "--no-playlist", "-g", "-f", "best[height<=720][ext=mp4]/best[height<=720]", f"ytsearch1:{scene_query}"],
+            stderr=subprocess.DEVNULL, timeout=10
+        ).decode().strip().splitlines()[0]
+        if not raw_url.startswith("http"):
+            return False
+        tmp_frame = out_jpg + ".raw.jpg"
+        subprocess.run(
+            ["ffmpeg", "-y", "-ss", "00:00:25", "-i", raw_url, "-frames:v", "1", "-q:v", "2", tmp_frame],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12
         )
-        for cand in (resp.candidates or []):
-            for part in (cand.content.parts or []):
-                if getattr(part, "inline_data", None) and part.inline_data.data:
-                    return _frame_image_9x16(part.inline_data.data, out_jpg)
+        if os.path.exists(tmp_frame) and os.path.getsize(tmp_frame) > 15000:
+            with open(tmp_frame, "rb") as f:
+                ok = _frame_image_9x16(f.read(), out_jpg)
+            os.remove(tmp_frame)
+            return ok
     except Exception:
         pass
     return False
 
 
+def _vision_check_relevance(image_path, expected_subject, narration):
+    """Free Gemini Vision check: confirms the still actually matches the beat's narration (not a random poster!)."""
+    if not GEMINI_API_KEY or not os.path.exists(image_path):
+        return True
+    try:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        with open(image_path, "rb") as f:
+            img_bytes = f.read()
+        prompt = (
+            f"Narration: '{narration}'\nExpected visual subject: '{expected_subject}'\n"
+            f"Does this image clearly show the expected visual subject (NOT a generic ensemble cast poster or unrelated character)? "
+            f"Return STRICT JSON: {{\"match\": true/false, \"score\": 1-10}}."
+        )
+        resp = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), prompt],
+            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.1),
+        )
+        data = json.loads(resp.text)
+        return bool(data.get("match")) and int(data.get("score", 0)) >= 7
+    except Exception:
+        return False
+
+
 def _verify_and_locate_callout(image_path, target_desc):
-    """
-    Use Gemini Vision to verify that `target_desc` is ACTUALLY visible in `image_path`
-    and return its exact normalized [ymin, xmin, ymax, xmax] bounding box (0-1000).
-    Returns None if not clearly present — preventing random misplaced arrows/circles forever!
-    """
     if not GEMINI_API_KEY or not target_desc or not os.path.exists(image_path):
         return None
     try:
@@ -133,10 +170,8 @@ def _verify_and_locate_callout(image_path, target_desc):
         with open(image_path, "rb") as f:
             img_bytes = f.read()
         prompt = (
-            f"Inspect this vertical 9:16 image carefully. Is '{target_desc}' clearly and unmistakably visible "
-            f"as a distinct visual subject (NOT text/logo)? "
-            f"Return STRICT JSON: {{\"visible\": true/false, \"box\": [ymin, xmin, ymax, xmax]}} "
-            f"where coordinates are integers from 0 to 1000. If unsure or not visible, return {{\"visible\": false, \"box\": []}}."
+            f"Inspect this 9:16 image. Is '{target_desc}' clearly visible as a physical visual subject (NOT text)? "
+            f"Return STRICT JSON: {{\"visible\": true/false, \"box\": [ymin, xmin, ymax, xmax]}} (0-1000 ints)."
         )
         resp = client.models.generate_content(
             model="gemini-3.5-flash-lite",
@@ -154,14 +189,12 @@ def _verify_and_locate_callout(image_path, target_desc):
 
 
 def _render_targeted_callout(callout_type, norm_box, out_png):
-    """Draw a crisp red circle or dynamically angled red arrow pointing directly at the Vision-verified box."""
     img = Image.new("RGBA", (VIDEO_W, VIDEO_H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     ymin, xmin, ymax, xmax = norm_box
     x0, y0 = int(xmin / 1000.0 * VIDEO_W), int(ymin / 1000.0 * VIDEO_H)
     x1, y1 = int(xmax / 1000.0 * VIDEO_W), int(ymax / 1000.0 * VIDEO_H)
     cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-
     red, white = (239, 35, 60, 255), (255, 255, 255, 245)
 
     if callout_type == "red_circle":
@@ -169,15 +202,13 @@ def _render_targeted_callout(callout_type, norm_box, out_png):
         d.ellipse([cx - rad - 4, cy - rad - 4, cx + rad + 4, cy + rad + 4], outline=white, width=14)
         d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=red, width=9)
     elif callout_type == "red_arrow":
-        # Aim arrow from the side with more free room directly toward the edge of the target box
         sx = max(90, cx - 230) if cx > VIDEO_W // 2 else min(VIDEO_W - 90, cx + 230)
         sy = max(460, cy - 170)
         tx = cx - 45 if sx < cx else cx + 45
         ty = cy - 25
         ang = math.atan2(ty - sy, tx - sx)
         perp = ang + math.pi / 2.0
-        w_shaft = 14
-        head_len = 52
+        w_shaft, head_len = 14, 52
         bx, by = tx - math.cos(ang) * head_len, ty - math.sin(ang) * head_len
         poly = [
             (sx + math.cos(perp) * w_shaft, sy + math.sin(perp) * w_shaft),
@@ -190,27 +221,64 @@ def _render_targeted_callout(callout_type, norm_box, out_png):
         ]
         d.polygon(poly, fill=red, outline=white)
         d.line(poly + [poly[0]], fill=white, width=5)
-
     img.save(out_png)
 
 
-def _download_tmdb_pool_local(tmdb_urls, work_dir):
-    local_imgs = []
-    def _dl(idx_u):
-        idx, u = idx_u
-        out_p = os.path.join(work_dir, f"tmdb_{idx:02d}.jpg")
+def _resolve_beat_visual(idx, beat, entity_cache, fallback_urls, work_dir):
+    """
+    Beat-Synced Visual Queue:
+    1. If visual_mode == 'ai_scene' -> Generate exact scene via Cloudflare FLUX.1 Schnell.
+    2. If visual_mode == 'tmdb_still' -> Pull still from THIS beat's specific movie/series & verify via Gemini Vision.
+       If Vision rejects it as off-topic -> Queue into FLUX.1 Schnell generation immediately!
+    3. Fallback -> Per-beat YouTube scene frame -> Entity TMDB still -> Franchise TMDB still.
+    """
+    out_jpg = os.path.join(work_dir, f"beat_{idx:02d}.jpg")
+    vmode = (beat.get("visual_mode") or "ai_scene").lower()
+    entity = (beat.get("beat_tmdb_title") or "").strip()
+    expected = (beat.get("expected_subject") or beat.get("narration") or "").strip()
+    ai_prompt = (beat.get("ai_scene_prompt") or expected).strip()
+
+    # Path A: Direct AI scene generation for specific clues/theories (e.g. Loki's tree, Doctor Doom, Secret Wars)
+    if vmode == "ai_scene":
+        if _generate_flux_cloudflare(ai_prompt, out_jpg):
+            return idx, out_jpg, "flux_ai"
+        if _extract_yt_scene_still(beat.get("scene_clip_query") or expected, out_jpg):
+            return idx, out_jpg, "yt_scene_frame"
+
+    # Path B: Real TMDB still from THIS beat's specific movie/show + Gemini Vision relevance check
+    entity_urls = entity_cache.get(entity, [])
+    for c_i, u in enumerate(entity_urls[:3]):
         try:
-            r = requests.get(u, headers=HTTP_HEADERS, timeout=8)
-            if r.status_code == 200 and len(r.content) > 15000 and _frame_image_9x16(r.content, out_p):
-                return out_p
+            r = requests.get(u, headers=HTTP_HEADERS, timeout=7)
+            if r.status_code == 200 and len(r.content) > 15000:
+                cand_jpg = os.path.join(work_dir, f"cand_{idx:02d}_{c_i}.jpg")
+                if _frame_image_9x16(r.content, cand_jpg):
+                    if _vision_check_relevance(cand_jpg, expected, beat.get("narration", "")):
+                        os.replace(cand_jpg, out_jpg)
+                        return idx, out_jpg, f"tmdb_verified:{entity}"
+        except Exception:
+            continue
+
+    # Path C: Vision rejected TMDB stills -> Automatically generate exact matching visual in FLUX!
+    if _generate_flux_cloudflare(ai_prompt, out_jpg):
+        return idx, out_jpg, "flux_ai_queue_fallback"
+
+    # Path D: YouTube scene frame grab for this exact beat
+    if _extract_yt_scene_still(beat.get("scene_clip_query") or expected, out_jpg):
+        return idx, out_jpg, "yt_scene_frame"
+
+    # Path E: Last-resort entity/franchise still so render never crashes
+    pool = entity_urls if entity_urls else fallback_urls
+    if pool:
+        u = pool[idx % len(pool)]
+        try:
+            r = requests.get(u, headers=HTTP_HEADERS, timeout=7)
+            if r.status_code == 200 and len(r.content) > 15000 and _frame_image_9x16(r.content, out_jpg):
+                return idx, out_jpg, "tmdb_last_resort"
         except Exception:
             pass
-        return None
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        for res in ex.map(_dl, enumerate(tmdb_urls[:16])):
-            if res:
-                local_imgs.append(res)
-    return local_imgs
+
+    raise RuntimeError(f"Could not obtain visual for beat {idx}. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.")
 
 
 def _render_caption_png(text_chunk, out_png):
@@ -264,52 +332,46 @@ def _motion_expr(motion, nf):
 
 def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4):
     beats = script.get("beats", [])
-    tmdb_urls = _fetch_tmdb_textless_stills(script.get("tmdb_search_title") or script.get("title", ""), script.get("franchise", ""))
-    tmdb_locals = _download_tmdb_pool_local(tmdb_urls, work_dir)
 
-    ai_budget = 4
+    # Pre-fetch TMDB stills for each unique per-beat entity (e.g., Loki, Spider-Man, Endgame) in parallel
+    unique_entities = list({(b.get("beat_tmdb_title") or "").strip() for b in beats if (b.get("beat_tmdb_title") or "").strip()})
+    fallback_title = script.get("tmdb_search_title") or script.get("franchise", "").split("(")[0].strip()
+    if fallback_title and fallback_title not in unique_entities:
+        unique_entities.append(fallback_title)
+
+    entity_cache = {}
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        futs = {ex.submit(_fetch_tmdb_stills_for_entity, ent): ent for ent in unique_entities}
+        for f in as_completed(futs):
+            entity_cache[futs[f]] = f.result()
+
+    fallback_urls = entity_cache.get(fallback_title, [])
+
+    # Resolve all beat visuals in parallel (FLUX AI queue + Vision-verified TMDB stills)
+    beat_imgs = [None] * len(beats)
+    visual_report = [None] * len(beats)
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futs = [ex.submit(_resolve_beat_visual, idx, b, entity_cache, fallback_urls, work_dir) for idx, b in enumerate(beats)]
+        for f in as_completed(futs):
+            idx, img_path, src_tag = f.result()
+            beat_imgs[idx] = img_path
+            visual_report[idx] = src_tag
+
+    print(f"[VISUAL SYNC REPORT] {visual_report}", flush=True)
+
     callouts_used = 0
     seg_paths = []
-
-    for idx, (b, dur) in enumerate(zip(beats, beat_durs)):
+    for idx, (b, dur, base_path) in enumerate(zip(beats, beat_durs, beat_imgs)):
         seg_mp4 = os.path.join(work_dir, f"seg_{idx:02d}.mp4")
-        vsrc = (b.get("visual_source") or "tmdb_still").lower()
-        co_type = (b.get("callout_type") or "none").lower()
-        co_target = (b.get("callout_target") or "").strip()
-        is_video_base, base_path = False, None
-
-        # Prefer AI close-up whenever the beat has a specific clue target or unfilmed scene
-        wants_ai = (vsrc == "ai_scene") or (co_type in ("red_arrow", "red_circle") and bool(co_target))
-
-        if vsrc == "trailer" and not wants_ai and idx < 5:
-            tr_mp4 = os.path.join(work_dir, f"tr_{idx:02d}.mp4")
-            if _extract_trailer_microclip(b.get("trailer_search") or script.get("tmdb_search_title", ""), dur, tr_mp4):
-                base_path, is_video_base = tr_mp4, True
-
-        if not base_path and wants_ai and ai_budget > 0:
-            ai_jpg = os.path.join(work_dir, f"ai_{idx:02d}.jpg")
-            if _generate_gemini_scene(b.get("ai_scene_prompt") or b["narration"], ai_jpg):
-                base_path = ai_jpg
-                ai_budget -= 1
-
-        if not base_path and tmdb_locals:
-            base_path = tmdb_locals[idx % len(tmdb_locals)]
-
-        if not base_path:
-            ai_jpg = os.path.join(work_dir, f"ai_fb_{idx:02d}.jpg")
-            if _generate_gemini_scene(b.get("ai_scene_prompt") or b["narration"], ai_jpg):
-                base_path = ai_jpg
-            else:
-                raise RuntimeError("No visuals available for beat.")
-
         words = b["narration"].strip().split()
         chunks = [" ".join(words)] if len(words) <= 5 else [" ".join(words[:(len(words)+1)//2]), " ".join(words[(len(words)+1)//2:])]
+
         cap1 = os.path.join(work_dir, f"c_{idx}_1.png")
         _render_caption_png(chunks[0], cap1)
         inputs = ["-i", base_path, "-loop", "1", "-t", f"{dur:.3f}", "-i", cap1]
         nf = max(1, int(round(dur * FPS)))
 
-        fc = [f"[0:v]format=rgba[base]" if is_video_base else f"[0:v]{_motion_expr(b.get('motion'), nf)},format=rgba[base]"]
+        fc = [f"[0:v]{_motion_expr(b.get('motion'), nf)},format=rgba[base]"]
         curr, next_i = "base", 2
         if len(chunks) == 2:
             cap2 = os.path.join(work_dir, f"c_{idx}_2.png")
@@ -323,8 +385,9 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4):
             fc.append(f"[{curr}][1:v]overlay=0:0[c1]")
             curr = "c1"
 
-        # Vision-verified dynamic callout ONLY if target actually exists inside this image!
-        if (not is_video_base) and co_type in ("red_arrow", "red_circle") and co_target and callouts_used < 2:
+        co_type = (b.get("callout_type") or "none").lower()
+        co_target = (b.get("callout_target") or "").strip()
+        if co_type in ("red_arrow", "red_circle") and co_target and callouts_used < 2:
             box = _verify_and_locate_callout(base_path, co_target)
             if box:
                 co_png = os.path.join(work_dir, f"co_{idx}.png")
@@ -353,3 +416,4 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4):
         "-c:v", "libx264", "-profile:v", "high", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
         "-c:a", "copy", "-movflags", "+faststart", final_mp4
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return visual_report
