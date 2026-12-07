@@ -80,7 +80,7 @@ def _call_gemini_rest_json(model_id, prompt, temperature=0.68):
                 "maxOutputTokens": 4096,
             },
         },
-        timeout=(5, 18),
+        timeout=(5, 30),
     )
     if r.status_code != 200:
         raise RuntimeError(f"HTTP {r.status_code}: {r.text[:160]}")
