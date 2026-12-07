@@ -16,7 +16,7 @@ CONTROL_SHEET_ID = os.environ["SPREADSHEET_ID"]
 UNIVERSES_SHEET_ID = os.environ.get("UNIVERSES_SHEET_ID", CONTROL_SHEET_ID)
 
 HTTP_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; CinemaDecodeBot/2.0)",
+    "User-Agent": "Mozilla/5.0 (compatible; Frame616Bot/3.0)",
     "Accept": "application/json, text/xml, application/rss+xml, */*",
 }
 
@@ -29,25 +29,29 @@ TRADE_RSS_FEEDS = [
 
 REDDIT_SUBS = ["MarvelStudiosSpoilers", "FanTheories", "MovieDetails"]
 
-MARVEL_HIGH_PRIORITY = [
-    ("Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 2026", "Doctor Doom's real origin, Robert Downey Jr.'s variant twist, Fantastic Four post-credits clues, and Battleworld setup"),
-    ("Marvel Cinematic Universe (MCU)", "Spider-Man: Brand New Day", "Jul 2026", "Street-level reset, symbiote residue from No Way Home, and Daredevil/Punisher tie-ins"),
-    ("Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 2027", "Multiverse collapse, Loki's timeline tree, and X-Men incursion clues"),
-    ("Marvel Cinematic Universe (MCU)", "Fantastic Four: First Steps", "2025-2026", "Retro-futuristic Earth-828 clues, Galactus herald Easter eggs, and Doom's hidden escape"),
-    ("Marvel Cinematic Universe (MCU)", "Thunderbolts* / New Avengers", "2025-2026", "Sentry's Void shadow clues, Avengers Tower buyer secrets, and post-credits Doomsday tease"),
+# Heavy Marvel weighting with Avengers: Doomsday prioritized 3x
+MARVEL_PRIORITY_POOL = [
+    ("Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Avengers Endgame",
+     "Doctor Doom's real motive, Robert Downey Jr.'s Tony Stark variant paradox, Loki's timeline tree, and Fantastic Four post-credits clues"),
+    ("Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Avengers Infinity War",
+     "How Steve Rogers' Endgame time travel broke the multiverse and triggered Doctor Doom's incursion"),
+    ("Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Loki",
+     "Hidden TVA & Fantastic Four Earth-828 clues revealing how Doctor Doom escapes into Battleworld"),
+    ("Marvel Cinematic Universe (MCU)", "Spider-Man: Brand New Day", "Jul 2026", "Spider-Man No Way Home",
+     "Venom symbiote drop left behind in No Way Home, Doctor Strange memory spell loophole, and Kingpin street-level war"),
+    ("Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 17, 2027", "Deadpool & Wolverine",
+     "Anchor Being rule, Void clues from Deadpool & Wolverine, and who survives into Phase 7"),
 ]
 
-SLOT_616_KEYWORDS = (
-    "marvel", "mcu", "avengers", "spider", "dune", "dc", "batman", "star wars",
-    "stranger things", "one piece", "demon slayer", "monsterverse", "avatar", "westeros",
+ENHANCED_CONTENT_PROMPT = (
+    "Decode real, verifiable hidden details, post-credits clues, and trailer frames from blockbuster movies & series, "
+    "then escalate them into gripping, high-curiosity theories or rumor trials. Prioritize Marvel (65%+ of all Shorts, "
+    "heavily anchored on Avengers: Doomsday, Doctor Doom's true plan, and upcoming MCU phases) alongside immediate global "
+    "hype waves (Dune: Part Three, Harry Potter HBO, House of the Dragon, Spider-Verse, Stranger Things). Never invent fake "
+    "runes or unverified lore as fact—anchor every beat in concrete canon scenes or clearly labeled fan theories. Open in "
+    "0-3s with a paradox that stops the scroll, keep narration crisp and visual, use optional 1-2 line dialogue only when "
+    "it sharpens a twist, and build toward either a jaw-dropping reveal or a Part 1 cliffhanger resolved in the next upload."
 )
-
-SLOT_A113_KEYWORDS = (
-    "pixar", "disney", "dreamworks", "shrek", "harry potter", "spider-verse",
-    "nintendo", "minecraft", "sonic", "jumanji", "marvel", "mcu",
-)
-
-DEBUNK_WORDS = ("debunk", "debunked", "false", "denies", "denied", "fake", "hoax", "not true")
 
 STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "into", "over", "after",
@@ -67,6 +71,36 @@ def get_sheets_service():
     return build("sheets", "v4", credentials=creds, cache_discovery=False)
 
 
+def update_enhanced_config(sheets_svc):
+    config_rows = [
+        ["Setting", "Value"],
+        ["CONTENT_PROMPT", ENHANCED_CONTENT_PROMPT],
+        ["LANGUAGE_CODE", "en-US"],
+        ["VOICE_NARRATOR", "en-US-Chirp3-HD-Charon"],
+        ["VOICE_DIALOGUE_ALT", "en-US-Chirp3-HD-Puck"],
+        ["MARVEL_WEIGHT_PCT", "65"],
+        ["CLIFFHANGER_MODE", "AUTO"],
+        ["STATUS", "ACTIVE"],
+    ]
+    sheets_svc.spreadsheets().values().update(
+        spreadsheetId=CONTROL_SHEET_ID, range="Config!A1:B8",
+        valueInputOption="RAW", body={"values": config_rows}
+    ).execute()
+
+
+def detect_music_theme(franchise, title):
+    blob = f"{franchise} {title}".lower()
+    if any(k in blob for k in ("marvel", "mcu", "avengers", "doom", "spider", "loki", "dc", "batman", "superman")):
+        return "marvel_epic"
+    if any(k in blob for k in ("dragon", "westeros", "throne", "lord of the rings", "rings of power")):
+        return "dragon_fantasy"
+    if any(k in blob for k in ("harry potter", "wizarding", "hogwarts", "pixar", "disney", "frozen", "shrek")):
+        return "wizarding_magic"
+    if any(k in blob for k in ("dune", "star wars", "avatar", "mandalorian")):
+        return "dune_scifi"
+    return "mystery_dark"
+
+
 def _find_header_row(rows, target_col="universe / franchise"):
     for idx, row in enumerate(rows[:18]):
         normalized = [str(c).strip().lower() for c in row]
@@ -84,7 +118,6 @@ def _get_cell(row, col_map, *names):
 
 
 def load_universe_strategy_tables(sheets_svc):
-    """Read merged tabs from CONTROL_SHEET_ID first, falling back to UNIVERSES_SHEET_ID."""
     val_ranges = []
     for sid in (CONTROL_SHEET_ID, UNIVERSES_SHEET_ID):
         if not sid:
@@ -113,8 +146,7 @@ def load_universe_strategy_tables(sheets_svc):
                 universes.append({
                     "franchise": name,
                     "next_release": _get_cell(r, u_map, "Next Confirmed Release"),
-                    "potential": _get_cell(r, u_map, "Future Potential"),
-                    "theory_angle": _get_cell(r, u_map, "Toy-Host Theory Angle", "Theory & Shorts Angle"),
+                    "theory_angle": _get_cell(r, u_map, "Theory & Shorts Angle", "Toy-Host Theory Angle"),
                 })
 
     c_idx, c_map = _find_header_row(cal_rows)
@@ -129,7 +161,6 @@ def load_universe_strategy_tables(sheets_svc):
                     "franchise": fran,
                     "launch_window": _get_cell(r, c_map, "Ideal YouTube Shorts Launch Window"),
                 })
-
     return universes, calendar_items
 
 
@@ -153,8 +184,7 @@ def get_pending_part2(sheets_svc):
         spreadsheetId=CONTROL_SHEET_ID, range="Story_Queue!A2:G200",
     ).execute()
     for idx, r in enumerate(resp.get("values", []), start=2):
-        status = (r[5].strip().upper() if len(r) > 5 else "")
-        if status == "PENDING_PART2":
+        if (r[5].strip().upper() if len(r) > 5 else "") == "PENDING_PART2":
             return {
                 "row_number": idx,
                 "series_id": r[0] if len(r) > 0 else "",
@@ -195,41 +225,25 @@ def read_control_panel(sheets_svc):
         spreadsheetId=CONTROL_SHEET_ID, range="Published_Log!A2:H300",
     ).execute()
     rows = log_resp.get("values", [])[-60:]
-    past_entries, past_urls, recent_rumors = [], set(), []
-    now_utc = datetime.now(timezone.utc)
-
+    past_entries, past_urls = [], set()
     for r in rows:
-        ts_str = r[0] if len(r) > 0 else ""
-        title = r[1] if len(r) > 1 else ""
-        summary = r[2] if len(r) > 2 else ""
-        sources = r[5] if len(r) > 5 else ""
-        if title:
-            past_entries.append(title)
-        if summary:
-            past_entries.append(summary)
-        for tok in sources.split("|"):
-            tok = tok.strip()
-            if tok.startswith("http"):
-                past_urls.add(tok.split("?")[0].lower().rstrip("/"))
-            elif tok:
-                past_entries.append(tok)
-        if any(k in f"{title} {summary}".lower() for k in ("rumor", "leak", "claims", "fake")):
-            try:
-                dt = datetime.strptime(ts_str[:16], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
-                if (now_utc - dt) <= timedelta(days=7):
-                    recent_rumors.append({"title": title, "summary": summary})
-            except Exception:
-                recent_rumors.append({"title": title, "summary": summary})
-
-    return cfg, past_entries, past_urls, recent_rumors
+        if len(r) > 1 and r[1]:
+            past_entries.append(r[1])
+        if len(r) > 2 and r[2]:
+            past_entries.append(r[2])
+        if len(r) > 5 and r[5]:
+            for tok in r[5].split("|"):
+                tok = tok.strip()
+                if tok.startswith("http"):
+                    past_urls.add(tok.split("?")[0].lower().rstrip("/"))
+    return cfg, past_entries, past_urls
 
 
 def log_published_short(sheets_svc, title, summary, video_id, raw_sources, publish_time_ist, slot_tag, is_preview=False):
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     if is_preview:
         now_str += " [PREVIEW]"
-    url = f"https://youtube.com/shorts/{video_id}"
-    row = [[now_str, title, summary[:450], video_id, url, raw_sources[:1400], publish_time_ist, slot_tag]]
+    row = [[now_str, title, summary[:450], video_id, f"https://youtube.com/shorts/{video_id}", raw_sources[:1400], publish_time_ist, slot_tag]]
     sheets_svc.spreadsheets().values().append(
         spreadsheetId=CONTROL_SHEET_ID, range="Published_Log!A1",
         valueInputOption="RAW", insertDataOption="INSERT_ROWS", body={"values": row},
@@ -256,7 +270,7 @@ def is_duplicate_topic(candidate_text, link, past_entries, past_urls):
     return False
 
 
-def _fetch_rss_items(feed_name, url, limit=10):
+def _fetch_rss_items(feed_name, url, limit=8):
     items = []
     try:
         r = requests.get(url, headers=HTTP_HEADERS, timeout=6)
@@ -273,7 +287,7 @@ def _fetch_rss_items(feed_name, url, limit=10):
                     elif t == "link" and not link:
                         link = ch.attrib.get("href", txt).strip()
                     elif t in ("description", "summary") and not desc:
-                        desc = re.sub(r"<[^>]+>", " ", html.unescape(txt)).strip()[:300]
+                        desc = re.sub(r"<[^>]+>", " ", html.unescape(txt)).strip()[:280]
                 if title:
                     items.append({"source": feed_name, "title": title, "summary": desc, "link": link})
                 if len(items) >= limit:
@@ -289,12 +303,12 @@ def _fetch_reddit_theories(query):
     for sub in REDDIT_SUBS:
         url = f"https://www.reddit.com/r/{sub}/search.json?q={q}&restrict_sr=1&sort=top&t=month&limit=4"
         try:
-            r = requests.get(url, headers={"User-Agent": "python:cinema-decode-bot:v2.0"}, timeout=5)
+            r = requests.get(url, headers={"User-Agent": "python:frame616-bot:v3.0"}, timeout=5)
             if r.status_code != 200:
                 continue
             for ch in r.json().get("data", {}).get("children", []):
                 post = ch.get("data", {})
-                if int(post.get("score", 0)) < 300:
+                if int(post.get("score", 0)) < 250:
                     continue
                 results.append({
                     "source": f"r/{sub} ({post.get('score')} upvotes)",
@@ -307,11 +321,10 @@ def _fetch_reddit_theories(query):
     return results[:5]
 
 
-def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, recent_rumors):
-    now_ist = datetime.now(IST)
+def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls):
     universes, calendar_items = load_universe_strategy_tables(sheets_svc)
 
-    # 1. SLOT 2 (A113): Resolve any PENDING_PART2 cliffhanger first
+    # 1. SLOT A113: Resolve any PENDING_PART2 cliffhanger immediately
     if slot_tag == "A113":
         pending = get_pending_part2(sheets_svc)
         if pending:
@@ -321,58 +334,45 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, rece
                 "content_pillar": "SCENE_DECODE_TO_THEORY",
                 "franchise": pending["franchise"],
                 "upcoming_title": pending["part1_title"],
+                "tmdb_fallback": pending["franchise"].split("(")[0].strip(),
                 "theory_angle": pending["resolution_notes"],
                 "part1_title": pending["part1_title"],
                 "cliffhanger_hook": pending["cliffhanger_hook"],
                 "queue_row_number": pending["row_number"],
+                "music_theme": detect_music_theme(pending["franchise"], pending["part1_title"]),
                 "live_clues": [],
                 "is_rumor": False,
             }
 
-    trade_items = []
-    for name, feed_url in TRADE_RSS_FEEDS:
-        trade_items.extend(_fetch_rss_items(name, feed_url, limit=8))
-
-    # 2. SLOT 1 (616): Auto-Debunk check on recent rumors
-    if slot_tag == "616" and recent_rumors:
-        for rumor in recent_rumors:
-            r_kw = _extract_keywords(rumor["title"])
-            for item in trade_items:
-                blob = f"{item['title']} {item['summary']}".lower()
-                if any(dw in blob for dw in DEBUNK_WORDS):
-                    if len(r_kw & _extract_keywords(blob)) >= 2 and not is_duplicate_topic(item["title"], item["link"], past_entries, past_urls):
-                        return {
-                            "slot_tag": "616",
-                            "story_mode": "AUTO_DEBUNK",
-                            "content_pillar": "RUMOR_TRIAL",
-                            "franchise": "Trending Movie Rumor Debunk",
-                            "upcoming_title": item["title"],
-                            "theory_angle": f"Debunking earlier rumor: {rumor['title']}",
-                            "live_clues": [item],
-                            "is_rumor": True,
-                        }
-
-    # 3. Marvel >50% Priority Weighting (75% in Slot 616, 45% in Slot A113 => ~60%+ overall Marvel)
-    marvel_weight = int(cfg.get("MARVEL_WEIGHT_PCT", "60"))
-    slot_marvel_prob = min(0.85, (marvel_weight / 100.0) + (0.15 if slot_tag == "616" else -0.15))
-    pick_marvel = (random.random() < slot_marvel_prob)
+    # 2. Marvel >50% Weighting (65% default => 75% in Slot 616, 55% in Slot A113)
+    base_pct = int(cfg.get("MARVEL_WEIGHT_PCT", "65"))
+    marvel_prob = min(0.85, max(0.55, (base_pct / 100.0) + (0.10 if slot_tag == "616" else -0.10)))
+    pick_marvel = (random.random() < marvel_prob)
 
     if pick_marvel:
-        fran, up_title, rel_date, angle = random.choice(MARVEL_HIGH_PRIORITY)
+        fran, up_title, rel_date, tmdb_fb, angle = random.choice(MARVEL_PRIORITY_POOL)
     else:
-        slot_keys = SLOT_616_KEYWORDS if slot_tag == "616" else SLOT_A113_KEYWORDS
-        pool = [c for c in calendar_items if any(k in f"{c['franchise']} {c['title']}".lower() for k in slot_keys)]
+        # Prioritize IMMEDIATE HYPE WAVE (Dune: Part Three, Harry Potter HBO, etc.) from Hype Calendar
+        now_wave = [
+            c for c in calendar_items
+            if "now" in c.get("launch_window", "").lower() and "marvel" not in c.get("franchise", "").lower()
+        ]
+        pool = now_wave if now_wave else [c for c in calendar_items if "marvel" not in c.get("franchise", "").lower()]
         if pool:
-            chosen = random.choice(pool[:8])
+            chosen = random.choice(pool[:6])
             fran, up_title, rel_date = chosen["franchise"], chosen["title"], chosen.get("release_date", "2026-2027")
+            tmdb_fb = "Dune Part Two" if "dune" in up_title.lower() else up_title.split("(")[0].strip()
             u_match = next((u for u in universes if u["franchise"].lower() in fran.lower()), None)
-            angle = (u_match or {}).get("theory_angle", "Hidden scene details, post-credits clues, and fan theories")
+            angle = (u_match or {}).get("theory_angle", "Hidden scene clues, post-credits details, and theories")
         else:
-            fran, up_title, rel_date, angle = random.choice(MARVEL_HIGH_PRIORITY)
+            fran, up_title, rel_date, tmdb_fb, angle = random.choice(MARVEL_PRIORITY_POOL)
 
-    gnews_q = urllib.parse.quote(f"{up_title} OR {fran} easter egg OR scene breakdown OR theory OR leak")
+    gnews_q = urllib.parse.quote(f"{up_title} OR {fran} easter egg OR scene breakdown OR theory OR trailer")
     gnews_items = _fetch_rss_items("Google News", f"https://news.google.com/rss/search?q={gnews_q}&hl=en-US&gl=US&ceid=US:en", limit=8)
     reddit_items = _fetch_reddit_theories(up_title.split("(")[0].strip())
+    trade_items = []
+    for name, feed_url in TRADE_RSS_FEEDS:
+        trade_items.extend(_fetch_rss_items(name, feed_url, limit=6))
 
     fresh_clues = []
     for cand in (gnews_items + reddit_items + trade_items):
@@ -385,21 +385,21 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, rece
 
     is_rumor = any(w in " ".join(c["title"].lower() for c in fresh_clues) for w in ("leak", "rumor", "insider", "reportedly"))
 
-    # Guarantee Story_Queue populates reliably: trigger Part 1 on Slot 616 whenever no Part 2 is pending
+    # Guarantee Story_Queue populates reliably on Slot 616 whenever no Part 2 is waiting
     cliffhanger_cfg = cfg.get("CLIFFHANGER_MODE", "AUTO").upper()
     pending_exists = get_pending_part2(sheets_svc) is not None
     trigger_part1 = (slot_tag == "616" and not pending_exists and cliffhanger_cfg != "OFF")
 
-    content_pillar = random.choice(["SCENE_DECODE_TO_THEORY", "EASTER_EGG_DEEP_DIVE", "POST_CREDITS_BREAKDOWN"])
-
     return {
         "slot_tag": slot_tag,
         "story_mode": "PART1_CLIFFHANGER" if trigger_part1 else "STANDALONE",
-        "content_pillar": content_pillar,
+        "content_pillar": random.choice(["SCENE_DECODE_TO_THEORY", "POST_CREDITS_BREAKDOWN", "EASTER_EGG_DEEP_DIVE"]),
         "franchise": fran,
         "upcoming_title": up_title,
         "release_date": rel_date,
+        "tmdb_fallback": tmdb_fb,
         "theory_angle": angle,
+        "music_theme": detect_music_theme(fran, up_title),
         "live_clues": fresh_clues,
         "is_rumor": is_rumor,
     }

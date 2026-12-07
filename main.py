@@ -4,7 +4,7 @@ import tempfile
 from flask import Flask, jsonify, request
 
 from topic_selector import (
-    get_sheets_service, read_control_panel, select_topic_packet,
+    get_sheets_service, update_enhanced_config, read_control_panel, select_topic_packet,
     enqueue_part1_cliffhanger, mark_part2_completed, log_published_short,
 )
 from script_engine import generate_validated_script
@@ -13,6 +13,16 @@ from visual_composer import compose_final_video
 from youtube_uploader import detect_slot_and_publish_time, upload_scheduled_short
 
 app = Flask(__name__)
+
+
+@app.route("/admin/update-config", methods=["POST"])
+def admin_update_config():
+    try:
+        sheets_svc = get_sheets_service()
+        update_enhanced_config(sheets_svc)
+        return jsonify({"status": "ok", "message": "Config updated with enhanced CONTENT_PROMPT and 65% Marvel weight"}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
 
 
 @app.route("/run", methods=["POST", "GET"])
@@ -25,18 +35,18 @@ def run_pipeline():
 
     try:
         sheets_svc = get_sheets_service()
-        cfg, past_entries, past_urls, recent_rumors = read_control_panel(sheets_svc)
+        cfg, past_entries, past_urls = read_control_panel(sheets_svc)
         if not is_preview and cfg.get("STATUS", "ACTIVE").upper() != "ACTIVE":
             return jsonify({"status": "paused"}), 200
 
-        slot_tag, publish_at_iso = detect_slot_and_publish_time(explicit_slot=explicit_slot)
-        topic = select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, recent_rumors)
-        script = generate_validated_script(topic, past_entries)
+        slot_tag, publish_at_iso = detect_slot_and_publish_time(explicit_slot=explicit_slot, is_preview=is_preview)
+        topic = select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls)
+        script = generate_validated_script(topic, cfg, past_entries)
         beats = script.get("beats", [])
         if not beats:
             raise RuntimeError("Script engine returned zero beats.")
 
-        beat_durs, total_dur, mixed_m4a = build_audio_track(beats, cfg, work_dir)
+        beat_durs, total_dur, mixed_m4a = build_audio_track(beats, cfg, topic.get("music_theme", "mystery_dark"), work_dir)
         final_mp4 = os.path.join(work_dir, "final_short.mp4")
         compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4)
 
@@ -58,13 +68,13 @@ def run_pipeline():
             log_published_short(
                 sheets_svc, script["title"],
                 f"[{topic['story_mode']}|{topic.get('content_pillar','')}] {topic['franchise']}: {topic['upcoming_title']}",
-                video_id, raw_sources, publish_at_iso if not is_preview else "UNLISTED_PREVIEW", slot_tag, is_preview=is_preview,
+                video_id, raw_sources, publish_at_iso, slot_tag, is_preview=is_preview,
             )
 
         return jsonify({
-            "status": "success", "version": "v10.0", "slot_tag": slot_tag,
-            "publish_at_ist": publish_at_iso if not is_preview else "unlisted",
-            "story_mode": topic["story_mode"], "franchise": script["franchise"],
+            "status": "success", "version": "v11.0", "slot_tag": slot_tag,
+            "publish_at_ist": publish_at_iso, "story_mode": topic["story_mode"],
+            "music_theme": topic.get("music_theme"), "franchise": script["franchise"],
             "title": script["title"], "duration_sec": round(total_dur, 2),
             "queue_action": queue_action, "video_id": video_id,
             "url": f"https://youtube.com/shorts/{video_id}",
@@ -79,4 +89,4 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "version": "v10.0"}), 200
+    return jsonify({"status": "ok", "version": "v11.0"}), 200

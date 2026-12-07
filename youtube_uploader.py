@@ -12,10 +12,14 @@ YT_CLIENT_SECRET = os.environ["YT_CLIENT_SECRET"]
 YT_REFRESH_TOKEN = os.environ["YT_REFRESH_TOKEN"]
 
 
-def detect_slot_and_publish_time(explicit_slot="", now_ist=None):
+def detect_slot_and_publish_time(explicit_slot="", is_preview=False, now_ist=None):
     now_ist = now_ist or datetime.now(IST)
     forced = (explicit_slot or "").strip().upper()
     slot = forced if forced in ("616", "A113") else ("616" if 15 <= now_ist.hour < 22 else "A113")
+
+    # In preview/unlisted mode, honor explicit slot (so testing slot=616 at 10 PM IST tests Part 1 + Story_Queue!)
+    if is_preview:
+        return slot, "UNLISTED_PREVIEW"
 
     if slot == "616":
         target = now_ist.replace(hour=18, minute=16, second=0, microsecond=0)
