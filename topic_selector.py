@@ -80,10 +80,11 @@ def update_enhanced_config(sheets_svc):
         ["VOICE_DIALOGUE_ALT", "en-US-Chirp3-HD-Puck"],
         ["MARVEL_WEIGHT_PCT", "65"],
         ["CLIFFHANGER_MODE", "AUTO"],
+        ["MUSIC_MODE", "ROYALTY_FREE"],
         ["STATUS", "ACTIVE"],
     ]
     sheets_svc.spreadsheets().values().update(
-        spreadsheetId=CONTROL_SHEET_ID, range="Config!A1:B8",
+        spreadsheetId=CONTROL_SHEET_ID, range="Config!A1:B9",
         valueInputOption="RAW", body={"values": config_rows}
     ).execute()
 

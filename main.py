@@ -20,7 +20,7 @@ def admin_update_config():
     try:
         sheets_svc = get_sheets_service()
         update_enhanced_config(sheets_svc)
-        return jsonify({"status": "ok", "message": "Config updated with enhanced CONTENT_PROMPT and 65% Marvel weight"}), 200
+        return jsonify({"status": "ok", "message": "Config updated (65% Marvel + automated MUSIC_MODE)"}), 200
     except Exception as e:
         return jsonify({"status": "error", "error": str(e)}), 500
 
@@ -46,7 +46,10 @@ def run_pipeline():
         if not beats:
             raise RuntimeError("Script engine returned zero beats.")
 
-        beat_durs, total_dur, mixed_m4a = build_audio_track(beats, cfg, topic.get("music_theme", "mystery_dark"), work_dir)
+        music_query = script.get("music_search_query") or f"{topic['upcoming_title']} theme"
+        beat_durs, total_dur, mixed_m4a, bgm_source = build_audio_track(
+            beats, cfg, topic.get("music_theme", "mystery_dark"), music_query, work_dir
+        )
         final_mp4 = os.path.join(work_dir, "final_short.mp4")
         compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4)
 
@@ -72,12 +75,12 @@ def run_pipeline():
             )
 
         return jsonify({
-            "status": "success", "version": "v11.0", "slot_tag": slot_tag,
+            "status": "success", "version": "v11.1", "slot_tag": slot_tag,
             "publish_at_ist": publish_at_iso, "story_mode": topic["story_mode"],
-            "music_theme": topic.get("music_theme"), "franchise": script["franchise"],
-            "title": script["title"], "duration_sec": round(total_dur, 2),
-            "queue_action": queue_action, "video_id": video_id,
-            "url": f"https://youtube.com/shorts/{video_id}",
+            "music_query": music_query, "bgm_source": bgm_source,
+            "franchise": script["franchise"], "title": script["title"],
+            "duration_sec": round(total_dur, 2), "queue_action": queue_action,
+            "video_id": video_id, "url": f"https://youtube.com/shorts/{video_id}",
         }), 200
     except Exception as e:
         import traceback
@@ -89,4 +92,4 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "version": "v11.0"}), 200
+    return jsonify({"status": "ok", "version": "v11.1"}), 200

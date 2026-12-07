@@ -3,13 +3,15 @@ import re
 import math
 import wave
 import struct
+import random
+import urllib.parse
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+import requests
 from google.cloud import texttospeech
 
-ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
-MUSIC_DIR = os.path.join(ASSETS_DIR, "music")
-SFX_DIR = os.path.join(ASSETS_DIR, "sfx")
+HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; Frame616AudioBot/3.1)"}
 
 
 def _clean_for_tts(text):
@@ -35,12 +37,97 @@ def _write_wav(path, samples, sr=44100, peak=0.75):
         wf.writeframes(buf)
 
 
+def _fetch_movie_bgm_ytdlp(base_query, music_mode, out_wav):
+    """Tier 1 (100% Automated): Fetch movie/franchise-matched instrumental music on the fly via yt-dlp."""
+    q = (base_query or "cinematic movie theme").strip()
+    if music_mode == "ICONIC_OST":
+        queries = [f"{q} instrumental soundtrack", f"{q} theme"]
+    else:
+        queries = [f"{q} no copyright music", f"{q} epic piano cello cover instrumental"]
+
+    for search_q in queries:
+        try:
+            raw_url = subprocess.check_output(
+                ["yt-dlp", "--no-playlist", "-g", "-f", "bestaudio[ext=m4a]/bestaudio", f"ytsearch1:{search_q}"],
+                stderr=subprocess.DEVNULL, timeout=14
+            ).decode().strip().splitlines()[0]
+            if not raw_url.startswith("http"):
+                continue
+            # Skip quiet 18s intro & EQ gently so orchestral theme sits warmly behind voice
+            subprocess.run([
+                "ffmpeg", "-y", "-ss", "00:00:18", "-t", "58", "-i", raw_url,
+                "-vn", "-ar", "44100", "-ac", "2",
+                "-af", "highpass=f=65,lowpass=f=6200",
+                out_wav
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=22)
+            if os.path.exists(out_wav) and os.path.getsize(out_wav) > 200000:
+                print(f"[BGM AUTO-YT] Loaded '{search_q}'", flush=True)
+                return True
+        except Exception as e:
+            print(f"[BGM YT SKIP] {search_q}: {e}", flush=True)
+    return False
+
+
+def _fetch_bgm_internet_archive(theme, out_wav, work_dir):
+    """Tier 2 (100% Automated): Keyless CC/public-domain orchestral music from Internet Archive."""
+    mood_queries = {
+        "marvel_epic": "epic orchestral cinematic",
+        "dragon_fantasy": "dark cello fantasy orchestral",
+        "wizarding_magic": "magical orchestral strings",
+        "dune_scifi": "sci-fi ambient drone cinematic",
+        "mystery_dark": "dark suspense mystery piano",
+    }
+    kw = mood_queries.get(theme, "cinematic orchestral mystery")
+    try:
+        r = requests.get(
+            "https://archive.org/advancedsearch.php",
+            params={
+                "q": f'mediatype:audio AND ({kw}) AND licenseurl:*creativecommons*',
+                "fl[]": "identifier",
+                "rows": 8,
+                "output": "json",
+            },
+            headers=HTTP_HEADERS,
+            timeout=8,
+        )
+        docs = r.json().get("response", {}).get("docs", []) if r.status_code == 200 else []
+        random.shuffle(docs)
+        for d in docs[:4]:
+            ident = d.get("identifier")
+            if not ident:
+                continue
+            fr = requests.get(f"https://archive.org/metadata/{ident}/files", headers=HTTP_HEADERS, timeout=7)
+            if fr.status_code != 200:
+                continue
+            for fobj in fr.json().get("result", []):
+                fname = fobj.get("name", "")
+                fsize = int(fobj.get("size") or 0)
+                if fname.lower().endswith(".mp3") and 400_000 <= fsize <= 12_000_000:
+                    dl_url = f"https://archive.org/download/{ident}/{urllib.parse.quote(fname)}"
+                    tmp_mp3 = os.path.join(work_dir, "ia_bgm.mp3")
+                    ar = requests.get(dl_url, headers=HTTP_HEADERS, timeout=14)
+                    if ar.status_code == 200 and len(ar.content) > 300_000:
+                        with open(tmp_mp3, "wb") as fp:
+                            fp.write(ar.content)
+                        subprocess.run([
+                            "ffmpeg", "-y", "-ss", "00:00:12", "-t", "58", "-i", tmp_mp3,
+                            "-vn", "-ar", "44100", "-ac", "2",
+                            "-af", "highpass=f=65,lowpass=f=6200",
+                            out_wav
+                        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                        if os.path.exists(out_wav) and os.path.getsize(out_wav) > 200000:
+                            print(f"[BGM AUTO-IA] Loaded {ident}/{fname}", flush=True)
+                            return True
+    except Exception as e:
+        print(f"[BGM IA SKIP] {e}", flush=True)
+    return False
+
+
 def _synth_smooth_cinematic_pad(out_wav, theme="mystery_dark", sr=44100):
-    """Smooth, warm, non-disturbing orchestral string pad tailored to franchise key (zero harsh beeps)."""
+    """Tier 3 Fallback: Smooth, warm orchestral string pad (zero harsh synthetic beeps)."""
     dur = 16.0
     n = int(sr * dur)
     two_pi = 2.0 * math.pi
-
     progressions = {
         "marvel_epic": [(110.0, 130.81, 164.81), (87.31, 130.81, 174.61), (98.00, 146.83, 196.00), (110.0, 164.81, 220.0)],
         "dragon_fantasy": [(146.83, 174.61, 220.0), (130.81, 174.61, 220.0), (116.54, 146.83, 174.61), (110.0, 138.59, 164.81)],
@@ -49,31 +136,20 @@ def _synth_smooth_cinematic_pad(out_wav, theme="mystery_dark", sr=44100):
         "mystery_dark": [(146.83, 174.61, 220.0), (116.54, 174.61, 233.08), (98.00, 146.83, 196.0), (110.0, 164.81, 220.0)],
     }
     chords = progressions.get(theme, progressions["mystery_dark"])
-
-    vals = [0.0] * n
-    lp = 0.0
+    vals, lp = [0.0] * n, 0.0
     for i in range(n):
         t = i / sr
         c_idx = min(3, int(t // 4.0))
         ct = t - c_idx * 4.0
         f1, f2, f3 = chords[c_idx]
-        # Smooth cosine crossfade envelope per chord (zero clicks)
         env = 0.35 + 0.65 * (math.sin(math.pi * (ct / 4.0)) ** 0.7)
-        raw = (
-            math.sin(two_pi * f1 * t) * 0.42
-            + math.sin(two_pi * (f1 * 0.5) * t) * 0.30
-            + math.sin(two_pi * f2 * t) * 0.18
-            + math.sin(two_pi * f3 * t) * 0.10
-        ) * env
-        # Warm low-pass filter so pad sits smoothly underneath voice
+        raw = (math.sin(two_pi * f1 * t) * 0.42 + math.sin(two_pi * (f1 * 0.5) * t) * 0.30 + math.sin(two_pi * f2 * t) * 0.18 + math.sin(two_pi * f3 * t) * 0.10) * env
         lp += 0.08 * (raw - lp)
         vals[i] = lp
-
-    _write_wav(out_wav, vals, sr, peak=0.58)
+    _write_wav(out_wav, vals, sr, peak=0.55)
 
 
 def _synth_soft_sub_hit(out_wav, sr=44100):
-    """Deep, subtle cinema bass thud ONLY for hook/twist (no harsh high-pitched pops or noise)."""
     n = int(sr * 0.45)
     two_pi = 2.0 * math.pi
     vals = [
@@ -81,31 +157,22 @@ def _synth_soft_sub_hit(out_wav, sr=44100):
         * math.exp(-(i / sr) * 6.5) * min(1.0, (i / sr) / 0.015)
         for i in range(n)
     ]
-    _write_wav(out_wav, vals, sr, peak=0.68)
+    _write_wav(out_wav, vals, sr, peak=0.65)
 
 
-def resolve_music_and_sfx(theme, work_dir):
-    # 1. Franchise-specific royalty-free track in assets/music/<theme>.mp3 or .wav
-    bgm_path = None
-    for cand in (theme, "mystery_dark"):
-        for ext in (".mp3", ".wav"):
-            p = os.path.join(MUSIC_DIR, cand + ext)
-            if os.path.exists(p):
-                bgm_path = p
-                break
-        if bgm_path:
-            break
-    if not bgm_path:
-        bgm_path = os.path.join(work_dir, f"pad_{theme}.wav")
-        _synth_smooth_cinematic_pad(bgm_path, theme=theme)
+def auto_resolve_movie_music(music_query, theme, music_mode, work_dir):
+    bgm_wav = os.path.join(work_dir, "auto_bgm.wav")
+    if _fetch_movie_bgm_ytdlp(music_query, music_mode, bgm_wav):
+        bgm_source = "ytdlp_movie_theme"
+    elif _fetch_bgm_internet_archive(theme, bgm_wav, work_dir):
+        bgm_source = "internet_archive_orchestral"
+    else:
+        _synth_smooth_cinematic_pad(bgm_wav, theme=theme)
+        bgm_source = "smooth_pad_fallback"
 
-    # 2. Only subtle cinema bass hit (or user's real .wav SFX if uploaded to assets/sfx/)
-    sub_hit = os.path.join(SFX_DIR, "bass_hit.wav")
-    if not os.path.exists(sub_hit):
-        sub_hit = os.path.join(work_dir, "soft_sub_hit.wav")
-        _synth_soft_sub_hit(sub_hit)
-
-    return bgm_path, sub_hit
+    sub_hit = os.path.join(work_dir, "soft_sub_hit.wav")
+    _synth_soft_sub_hit(sub_hit)
+    return bgm_wav, sub_hit, bgm_source
 
 
 def get_duration(path):
@@ -134,10 +201,11 @@ def _synth_line(text, voice_name, pause_ms, raw_mp3, trimmed_wav):
     return get_duration(trimmed_wav)
 
 
-def build_audio_track(beats, cfg, music_theme, work_dir):
+def build_audio_track(beats, cfg, music_theme, music_query, work_dir):
     v_main = cfg.get("VOICE_NARRATOR", "en-US-Chirp3-HD-Charon")
     v_alt = cfg.get("VOICE_DIALOGUE_ALT", "en-US-Chirp3-HD-Puck")
-    bgm_path, sub_hit = resolve_music_and_sfx(music_theme, work_dir)
+    music_mode = cfg.get("MUSIC_MODE", "ROYALTY_FREE").strip().upper()
+    bgm_path, sub_hit, bgm_source = auto_resolve_movie_music(music_query, music_theme, music_mode, work_dir)
 
     beat_wavs, beat_durs = [None] * len(beats), [0.0] * len(beats)
     with ThreadPoolExecutor(max_workers=6) as ex:
@@ -160,11 +228,9 @@ def build_audio_track(beats, cfg, music_theme, work_dir):
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     total_dur = get_duration(dialogue_wav)
-
-    # Subtle sub-hit ONLY on Beat 0 (hook) and Beat N-2 (twist/cliffhanger) — ZERO annoying chirps!
     twist_idx = max(1, len(beats) - 2)
     twist_ms = int(sum(beat_durs[:twist_idx]) * 1000)
-    sfx_events = [(sub_hit, 0, 0.38), (sub_hit, twist_ms, 0.42)]
+    sfx_events = [(sub_hit, 0, 0.36), (sub_hit, twist_ms, 0.40)]
 
     out_m4a = os.path.join(work_dir, "final_mix.m4a")
     inputs = ["-i", dialogue_wav, "-stream_loop", "-1", "-i", bgm_path]
@@ -174,7 +240,7 @@ def build_audio_track(beats, cfg, music_theme, work_dir):
     fade_st = max(0.5, total_dur - 1.3)
     fc = [
         "[0:a]aresample=44100,aformat=channel_layouts=stereo,asplit=2[voice][sc]",
-        f"[1:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:{total_dur:.2f},volume=0.20,"
+        f"[1:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:{total_dur:.2f},volume=0.22,"
         f"afade=t=in:st=0:d=0.6,afade=t=out:st={fade_st:.2f}:d=1.3[bgm_raw]",
         "[bgm_raw][sc]sidechaincompress=threshold=0.025:ratio=6:attack=20:release=320:makeup=1[bgm_ducked]",
     ]
@@ -187,4 +253,4 @@ def build_audio_track(beats, cfg, music_theme, work_dir):
     subprocess.run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", "[aout]",
                     "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", out_m4a],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return beat_durs, total_dur, out_m4a
+    return beat_durs, total_dur, out_m4a, bgm_source

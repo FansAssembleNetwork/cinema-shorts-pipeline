@@ -6,7 +6,7 @@ from google import genai
 from google.genai import types
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-MODEL_CHAIN = ("gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash")
+PREFERRED_MODELS = ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash")
 
 
 def _parse_json_safe(raw_text):
@@ -20,9 +20,27 @@ def _parse_json_safe(raw_text):
     return json.loads(txt, strict=False)
 
 
+def _discover_active_flash_models(client):
+    found = []
+    try:
+        for m in client.models.list():
+            name = (getattr(m, "name", "") or "").replace("models/", "")
+            methods = getattr(m, "supported_generation_methods", None) or []
+            if "flash" in name.lower() and "image" not in name.lower() and "audio" not in name.lower():
+                if not methods or "generateContent" in methods:
+                    found.append(name)
+    except Exception:
+        pass
+    # Prefer newer versions (3.x before 2.x)
+    found.sort(reverse=True)
+    return found[:4]
+
+
 def _call_gemini_json(client, prompt, temperature=0.68):
-    last_err = None
-    for idx, model_id in enumerate(MODEL_CHAIN):
+    tried_errors = []
+    candidates = list(PREFERRED_MODELS) + ["gemini-3.5-flash-lite"]
+
+    for idx, model_id in enumerate(candidates):
         try:
             resp = client.models.generate_content(
                 model=model_id,
@@ -35,9 +53,29 @@ def _call_gemini_json(client, prompt, temperature=0.68):
             )
             return _parse_json_safe(resp.text)
         except Exception as e:
-            last_err = e
-            time.sleep(3.0 * (idx + 1))
-    raise RuntimeError(f"Gemini script generation failed: {last_err}")
+            tried_errors.append(f"{model_id}: {str(e)[:140]}")
+            if "404" not in str(e):
+                time.sleep(2.5 * (idx + 1))
+
+    # Auto-discover live models if preferred list failed
+    for model_id in _discover_active_flash_models(client):
+        if model_id in PREFERRED_MODELS:
+            continue
+        try:
+            resp = client.models.generate_content(
+                model=model_id,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=temperature,
+                    max_output_tokens=4096,
+                ),
+            )
+            return _parse_json_safe(resp.text)
+        except Exception as e:
+            tried_errors.append(f"{model_id}: {str(e)[:140]}")
+
+    raise RuntimeError("Gemini script generation failed -> " + " | ".join(tried_errors))
 
 
 def generate_validated_script(topic_packet, cfg, past_entries):
@@ -93,16 +131,17 @@ DO NOT REPEAT THESE RECENT TOPICS:
 {avoid_titles}
 
 STRICT QUALITY & CURIOSITY RULES:
-1. RESEARCH INTEGRITY (ZERO MADE-UP FLUFF): NEVER invent fake symbols, fake runes, or fake studio confirmations. Every clue must be grounded in actual canon events, real actor/director confirmations, or explicitly framed as a fan theory ("Fans just spotted...", "Look at what this actually implies...").
+1. RESEARCH INTEGRITY (ZERO MADE-UP FLUFF): NEVER invent fake symbols, fake runes, or fake studio confirmations. Every clue must be grounded in actual canon events, real actor/director confirmations, or explicitly framed as a fan theory.
 2. HIGH-CURIOSITY PACING (12 TO 14 BEATS, 105 TO 135 WORDS = 38 TO 48 SECONDS):
-   - Beat 1 (0-3s): Start with an irresistible paradox or hidden connection—NO greetings ("Hey guys"), NO generic openers ("Look closely at the brand new trailer").
+   - Beat 1 (0-3s): Start with an irresistible paradox or hidden connection—NO greetings, NO generic openers.
    - Every beat: 7 to 11 crisp, visual words.
    - OPTIONAL DIALOGUE: Keep `speaker: "NARRATOR"` for almost all beats. ONLY use `speaker: "ALT"` for 1 short punchy question/reaction beat if it genuinely makes the twist hit harder.
 3. VISUAL-TO-SCRIPT SYNC & SMART CALLOUTS:
-   - `visual_source`: Use `"tmdb_still"` for general character/film moments, `"trailer"` for 1-2 action moments, and `"ai_scene"` for **up to 4 beats** that describe a specific unfilmed *Doomsday*/theory visual or exact close-up object (so the exact detail spoken is guaranteed to be on screen!).
-   - `callout_type`: Use `"red_arrow"` or `"red_circle"` on **AT MOST 2 BEATS** where a single unmistakable physical object/face is directly named in the narration. Set `"none"` on all other beats!
-   - `callout_target`: If `callout_type != "none"`, write the exact 2-4 word visual target to locate in the image (e.g. `"Doctor Doom's metal mask"`, `"glowing green portal"`, `"broken Captain America shield"`). Leave `""` when `callout_type == "none"`.
-4. {ending_rule}
+   - `visual_source`: Use `"tmdb_still"` for general character/film moments, `"trailer"` for 1-2 action moments, and `"ai_scene"` for up to 4 beats showing a specific unfilmed Doomsday/theory visual or close-up object.
+   - `callout_type`: Use `"red_arrow"` or `"red_circle"` on AT MOST 2 BEATS where a single unmistakable physical object/face is directly named in the narration. Set `"none"` on all other beats!
+   - `callout_target`: If `callout_type != "none"`, write the exact 2-4 word visual target to locate in the image. Leave `""` when `callout_type == "none"`.
+4. MOVIE-MATCHED MUSIC: Output a clean 3-6 word `music_search_query` matching the iconic vibe of this exact movie/series (e.g. "Avengers epic orchestral theme", "House of the Dragon cello theme", "Dune Hans Zimmer ambient theme", "Harry Potter mystical orchestral theme").
+5. {ending_rule}
 
 Return STRICT JSON:
 {{
@@ -110,6 +149,7 @@ Return STRICT JSON:
   "description": "2-sentence curiosity summary + 'New breakdowns & theories drop daily at 6:16 PM & 1:13 AM IST 👀' + 'Images & metadata via TMDB.' + 4-5 targeted hashtags (#Shorts #Marvel #AvengersDoomsday #MovieTheories)",
   "franchise": "{topic_packet['franchise']}",
   "tmdb_search_title": "{topic_packet.get('tmdb_fallback', topic_packet['upcoming_title'])}",
+  "music_search_query": "Exact 3-6 word soundtrack/theme query for this movie or series",
   "story_mode": "{mode}",
   "cliffhanger_hook": "If PART1_CLIFFHANGER, 6-10 word hook for Part 2; else empty string",
   "part2_resolution_notes": "If PART1_CLIFFHANGER, 2-sentence Part 2 payoff; else empty string",

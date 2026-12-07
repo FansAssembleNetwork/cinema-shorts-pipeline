@@ -139,7 +139,7 @@ def _verify_and_locate_callout(image_path, target_desc):
             f"where coordinates are integers from 0 to 1000. If unsure or not visible, return {{\"visible\": false, \"box\": []}}."
         )
         resp = client.models.generate_content(
-            model="gemini-3.8-flash",
+            model="gemini-3.5-flash-lite",
             contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), prompt],
             config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.1),
         )
