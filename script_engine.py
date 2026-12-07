@@ -3,14 +3,12 @@ import re
 import json
 import time
 import requests
-from google import genai
-from google.genai import types
 from topic_selector import is_duplicate_topic
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-PREFERRED_MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.7-flash")
 CF_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CF_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+FAST_GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash")
 
 
 def _parse_json_safe(raw_text):
@@ -24,25 +22,32 @@ def _parse_json_safe(raw_text):
     return json.loads(txt, strict=False)
 
 
-def _discover_active_flash_models(client):
-    found = []
-    try:
-        for m in client.models.list():
-            name = (getattr(m, "name", "") or "").replace("models/", "")
-            methods = getattr(m, "supported_generation_methods", None) or []
-            if "flash" in name.lower() and not any(x in name.lower() for x in ("image", "audio", "omni", "preview", "tts")):
-                if not methods or "generateContent" in methods:
-                    found.append(name)
-    except Exception:
-        pass
-    found.sort(reverse=True)
-    return found[:4]
-
+def _call_gemini_rest_json(model_id, prompt, temperature=0.68):
+    """Direct REST call with strict 15s read timeout — impossible to hang for 9 minutes."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+    r = requests.post(
+        url,
+        headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY},
+        json={
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": temperature,
+                "maxOutputTokens": 4096,
+            },
+        },
+        timeout=(5, 15),
+    )
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:160]}")
+    data = r.json()
+    text = data["candidates"][0]["content"]["parts"][0]["text"]
+    return _parse_json_safe(text)
 
 
 def _call_cloudflare_llm_json(prompt, temperature=0.65):
     if not (CF_ACCOUNT_ID and CF_API_TOKEN):
-        raise RuntimeError("Cloudflare LLM fallback unavailable (credentials missing)")
+        raise RuntimeError("Cloudflare LLM fallback unavailable (missing credentials)")
     last_err = None
     for cf_model in ("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"):
         try:
@@ -52,13 +57,13 @@ def _call_cloudflare_llm_json(prompt, temperature=0.65):
                 headers={"Authorization": f"Bearer {CF_API_TOKEN}", "Content-Type": "application/json"},
                 json={
                     "messages": [
-                        {"role": "system", "content": "You are a strict JSON generator. Return ONLY a valid JSON object matching the exact schema requested, with no markdown fences or extra text."},
+                        {"role": "system", "content": "Return ONLY a valid raw JSON object matching the exact schema requested. No markdown fences or commentary."},
                         {"role": "user", "content": prompt},
                     ],
                     "max_tokens": 3600,
                     "temperature": temperature,
                 },
-                timeout=45,
+                timeout=(5, 30),
             )
             if r.status_code != 200:
                 last_err = f"{cf_model}: HTTP {r.status_code} {r.text[:140]}"
@@ -66,61 +71,36 @@ def _call_cloudflare_llm_json(prompt, temperature=0.65):
             res_val = (r.json().get("result") or {}).get("response")
             parsed = res_val if isinstance(res_val, dict) else _parse_json_safe(str(res_val or ""))
             if isinstance(parsed, dict) and parsed.get("beats"):
-                print(f"[SCRIPT FALLBACK] Generated cleanly via Cloudflare {cf_model}", flush=True)
+                print(f"[SCRIPT FALLBACK] Generated via Cloudflare {cf_model}", flush=True)
                 return parsed
-            last_err = f"{cf_model}: missing beats in JSON"
+            last_err = f"{cf_model}: missing beats"
         except Exception as e:
             last_err = f"{cf_model}: {str(e)[:140]}"
-    raise RuntimeError(f"Cloudflare LLM fallback failed -> {last_err}")
+    raise RuntimeError(f"Cloudflare LLM failed -> {last_err}")
 
-def _call_gemini_json(client, prompt, temperature=0.68):
+
+def _call_llm_json(prompt, temperature=0.68):
     tried_errors = []
-    candidates = list(PREFERRED_MODELS) + ["gemini-3.5-flash-lite"]
-
-    for idx, model_id in enumerate(candidates):
+    for model_id in FAST_GEMINI_MODELS:
         try:
-            resp = client.models.generate_content(
-                model=model_id,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=temperature,
-                    max_output_tokens=4096,
-                ),
-            )
-            return _parse_json_safe(resp.text)
+            parsed = _call_gemini_rest_json(model_id, prompt, temperature=temperature)
+            if isinstance(parsed, dict) and parsed.get("beats"):
+                print(f"[SCRIPT] Generated via Gemini {model_id}", flush=True)
+                return parsed
         except Exception as e:
-            tried_errors.append(f"{model_id}: {str(e)[:140]}")
-            if "404" not in str(e):
-                time.sleep(2.5 * (idx + 1))
+            err_msg = f"{model_id}: {str(e)[:120]}"
+            print(f"[SCRIPT GEMINI SKIP] {err_msg}", flush=True)
+            tried_errors.append(err_msg)
 
-    for model_id in _discover_active_flash_models(client):
-        if model_id in PREFERRED_MODELS:
-            continue
-        try:
-            resp = client.models.generate_content(
-                model=model_id,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=temperature,
-                    max_output_tokens=4096,
-                ),
-            )
-            return _parse_json_safe(resp.text)
-        except Exception as e:
-            tried_errors.append(f"{model_id}: {str(e)[:140]}")
-
-    # Automatic ₹0 fallback to Cloudflare Workers AI when Gemini has a 503 demand spike
     try:
         return _call_cloudflare_llm_json(prompt, temperature=temperature)
     except Exception as cf_err:
         tried_errors.append(str(cf_err))
+
     raise RuntimeError("All LLM providers failed -> " + " | ".join(tried_errors))
 
 
 def generate_validated_script(topic_packet, cfg, past_entries):
-    client = genai.Client(api_key=GEMINI_API_KEY)
     mode = topic_packet["story_mode"]
     pillar = topic_packet.get("content_pillar", "SCENE_DECODE_TO_THEORY")
     channel_brief = cfg.get("CONTENT_PROMPT", "")
@@ -134,9 +114,9 @@ def generate_validated_script(topic_packet, cfg, past_entries):
     if mode == "PART1_CLIFFHANGER":
         ending_rule = (
             "PART 1 CLIFFHANGER ARC:\n"
-            "- Beats 9-10 MUST deliver ONE real, mind-blowing payoff from the decoded clues so viewers feel rewarded.\n"
+            "- Beats 9-10 MUST deliver ONE real, mind-blowing payoff from the decoded clues.\n"
             "- Beat 11 MUST freeze on ONE specific unanswered mystery question.\n"
-            "- `cliffhanger_hook` MUST summarize that EXACT Beat 11 question verbatim so Part 2 resolves the exact cliffhanger!\n"
+            "- `cliffhanger_hook` MUST summarize that EXACT Beat 11 question verbatim so Part 2 resolves it.\n"
             "- Beat 12 (Final CTA) MUST say: \"Hit like, drop your guess below, and subscribe now—Part 2 drops next with the shocking answer!\""
         )
     elif mode == "PART2_RESOLUTION":
@@ -156,7 +136,7 @@ def generate_validated_script(topic_packet, cfg, past_entries):
     base_prompt = f"""
 You are the lead writer & visual director for a viral movie & series breakdown YouTube Shorts channel (style: New Rockstars meets Easter Eggs Vault).
 
-CHANNEL MISSION (FROM CONFIG):
+CHANNEL MISSION:
 {channel_brief}
 
 FRANCHISE: {topic_packet['franchise']}
@@ -165,28 +145,20 @@ FORMAT: {pillar}
 STORY MODE: {mode}
 KEY ANGLE: {topic_packet['theory_angle']}
 
-VERIFIED NEWS & FAN RESEARCH:
+VERIFIED NEWS & RESEARCH:
 {clues_text}
 
-STRICT ANTI-REPEAT BAN LIST (DO NOT REPEAT ANY OF THESE PAST SHORTS OR PREMISES):
+ANTI-REPEAT BAN LIST (DO NOT REPEAT THESE PAST SHORTS):
 {avoid_titles}
 
-STRICT VARIABLE HYBRID VISUAL RULES (40% MINIMUM AI, UP TO 60% REAL CUTS):
-1. 12 BEATS (105 to 130 total words = 38 to 46 seconds). Every beat is 7 to 11 crisp, concrete visual words.
-   - NEVER invent fake trailer timestamps or "frame four" details for unreleased projects. Ground clues in real canon scenes, confirmed news, or clearly framed fan theories.
-2. OPTIONAL DIALOGUE: Keep `speaker: "NARRATOR"` for most beats. Use `speaker: "ALT"` for at most 1-2 short reaction/question lines ONLY when it sharpens pacing.
-3. VISUAL ALLOCATION (OUT OF 12 BEATS):
-   - Tag **AT LEAST 5 BEATS (40%+ minimum)** as `visual_mode: "ai_scene"` for unfilmed upcoming twists (e.g., *Avengers: Doomsday* concepts, hypothetical reveals, close-up mystery props, unreachable book-only scenes).
-   - Tag **UP TO 7 BEATS (max 60%)** as `visual_mode: "real_scene"` for moments from ALREADY RELEASED movies/series (the pipeline automatically expands AI if a matching real cut can't be verified).
-   - ZERO REPEATED VISUALS: Every single beat MUST have a completely distinct visual subject, camera angle, and `ai_scene_prompt`—never describe the same image twice across beats!
-   - For every `"real_scene"` beat, set `beat_tmdb_title` to an **ALREADY RELEASED** movie or TV show (e.g., `"Avengers: Endgame"`, `"Loki"`, `"Spider-Man: No Way Home"`, `"Dune: Part Two"`, `"Harry Potter and the Philosopher's Stone"`).
-   - `scene_clip_query`: Specific 4-7 word YouTube scene search query for that exact moment.
-   - `expected_subject`: 3-6 word description of what MUST appear on screen so Vision verifies audio-visual sync.
-   - `ai_scene_prompt`: Vivid 35-55 word cinematic 35mm movie-still prompt (no text, no watermark, no poster) used on `ai_scene` beats AND as seamless dynamic expansion if a real cut isn't found.
-   - `callout_type`: `"red_arrow"` or `"red_circle"` on AT MOST 2 beats where one specific object/detail is clearly visible; `"none"` otherwise.
-   - `callout_target`: Exact 2-4 word physical object to highlight if `callout_type != "none"`, else `""`.
-4. MOVIE-MATCHED MUSIC: Output a 3-6 word `music_search_query` matching this franchise's iconic sound.
-5. {ending_rule}
+RULES (VARIABLE HYBRID: >=40% AI MINIMUM, UP TO 60% REAL CUTS):
+1. EXACTLY 12 BEATS (105 to 130 words = 38 to 46 seconds). Each beat is 7 to 11 crisp, visual words. NEVER invent fake trailer frame numbers or runes.
+2. Keep `speaker: "NARRATOR"` for most beats; use `speaker: "ALT"` for at most 1-2 short reaction/question lines ONLY when it sharpens pacing.
+3. Tag AT LEAST 5 BEATS as `visual_mode: "ai_scene"` (unfilmed twists, close-up props, Doomsday reveals) and UP TO 7 BEATS as `visual_mode: "real_scene"` (from ALREADY RELEASED movies/series). Every beat must have a completely distinct visual subject and `ai_scene_prompt`.
+4. For `"real_scene"` beats, set `beat_tmdb_title` to an ALREADY RELEASED movie or TV show (e.g., `"Avengers: Endgame"`, `"Loki"`, `"Spider-Man: No Way Home"`, `"Dune: Part Two"`).
+5. `callout_type`: `"red_arrow"` or `"red_circle"` on AT MOST 2 beats with one clear physical object; `"none"` otherwise.
+6. Output a 3-6 word `music_search_query` matching this franchise's iconic sound.
+7. {ending_rule}
 
 Return STRICT JSON:
 {{
@@ -196,14 +168,14 @@ Return STRICT JSON:
   "tmdb_search_title": "{topic_packet.get('tmdb_fallback', topic_packet['upcoming_title'])}",
   "music_search_query": "Exact 3-6 word soundtrack/theme query",
   "story_mode": "{mode}",
-  "cliffhanger_hook": "If PART1_CLIFFHANGER, exact 6-12 word summary matching Beat 11's mystery; else empty string",
+  "cliffhanger_hook": "If PART1_CLIFFHANGER, exact 6-12 word summary matching Beat 11; else empty string",
   "part2_resolution_notes": "If PART1_CLIFFHANGER, 2-sentence Part 2 payoff answering Beat 11; else empty string",
   "beats": [
     {{
       "speaker": "NARRATOR | ALT",
       "narration": "7 to 11 crisp, visual words",
       "visual_mode": "real_scene | ai_scene",
-      "beat_tmdb_title": "Already-released movie or TV show title where this scene exists",
+      "beat_tmdb_title": "Already-released movie or TV show title",
       "expected_subject": "3 to 6 word visual subject that must appear on screen",
       "scene_clip_query": "Exact YouTube scene or official trailer clip query",
       "ai_scene_prompt": "Unique vivid 35mm cinematic movie still prompt describing exact scene, lighting, colors, no text, no poster",
@@ -215,16 +187,14 @@ Return STRICT JSON:
   ]
 }}
 """
-    script = _call_gemini_json(client, base_prompt, temperature=0.70)
+    script = _call_llm_json(base_prompt, temperature=0.70)
 
-    # Anti-repeat guard: if generated title/hook duplicates a previously published Short, retry once with fresh angle
     if mode != "PART2_RESOLUTION" and is_duplicate_topic(script.get("title", ""), "", past_entries, set()):
-        print(f"[DEDUP RETRY] Title '{script.get('title')}' overlapped past Shorts; regenerating fresh angle...", flush=True)
+        print(f"[DEDUP RETRY] Title '{script.get('title')}' overlapped past Shorts; regenerating...", flush=True)
         retry_prompt = (
             base_prompt
-            + f"\n\nCRITICAL CORRECTION: Your previous draft title '{script.get('title')}' was too close to an already published Short. "
-              f"Pick a COMPLETELY DIFFERENT scene, character clue, and title within {topic_packet['franchise']}!"
+            + f"\n\nCRITICAL: Previous title '{script.get('title')}' overlapped a published Short. Pick a completely different scene, clue, and title!"
         )
-        script = _call_gemini_json(client, retry_prompt, temperature=0.82)
+        script = _call_llm_json(retry_prompt, temperature=0.82)
 
     return script

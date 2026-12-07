@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 from google.cloud import texttospeech
 
-HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; Frame616AudioBot/3.1)"}
+HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; Frame616AudioBot/3.3)"}
 
 
 def _clean_for_tts(text):
@@ -38,38 +38,31 @@ def _write_wav(path, samples, sr=44100, peak=0.75):
 
 
 def _fetch_movie_bgm_ytdlp(base_query, music_mode, out_wav):
-    """Tier 1 (100% Automated): Fetch movie/franchise-matched instrumental music on the fly via yt-dlp."""
     q = (base_query or "cinematic movie theme").strip()
-    if music_mode == "ICONIC_OST":
-        queries = [f"{q} instrumental soundtrack", f"{q} theme"]
-    else:
-        queries = [f"{q} no copyright music", f"{q} epic piano cello cover instrumental"]
-
-    for search_q in queries:
-        try:
-            raw_url = subprocess.check_output(
-                ["yt-dlp", "--no-playlist", "-g", "-f", "bestaudio[ext=m4a]/bestaudio", f"ytsearch1:{search_q}"],
-                stderr=subprocess.DEVNULL, timeout=14
-            ).decode().strip().splitlines()[0]
-            if not raw_url.startswith("http"):
-                continue
-            # Skip quiet 18s intro & EQ gently so orchestral theme sits warmly behind voice
-            subprocess.run([
-                "ffmpeg", "-y", "-ss", "00:00:18", "-t", "58", "-i", raw_url,
-                "-vn", "-ar", "44100", "-ac", "2",
-                "-af", "highpass=f=65,lowpass=f=6200",
-                out_wav
-            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=22)
-            if os.path.exists(out_wav) and os.path.getsize(out_wav) > 200000:
-                print(f"[BGM AUTO-YT] Loaded '{search_q}'", flush=True)
-                return True
-        except Exception as e:
-            print(f"[BGM YT SKIP] {search_q}: {e}", flush=True)
+    search_q = f"{q} instrumental soundtrack" if music_mode == "ICONIC_OST" else f"{q} no copyright music"
+    try:
+        proc = subprocess.run(
+            ["yt-dlp", "--no-playlist", "--no-warnings", "-g", "-f", "bestaudio[ext=m4a]/bestaudio", f"ytsearch1:{search_q}"],
+            capture_output=True, text=True, timeout=9
+        )
+        lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip().startswith("http")]
+        if not lines:
+            return False
+        subprocess.run([
+            "ffmpeg", "-y", "-ss", "00:00:18", "-t", "55", "-i", lines[0],
+            "-vn", "-ar", "44100", "-ac", "2",
+            "-af", "highpass=f=65,lowpass=f=6200",
+            out_wav
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=14)
+        if os.path.exists(out_wav) and os.path.getsize(out_wav) > 200000:
+            print(f"[BGM AUTO-YT] Loaded '{search_q}'", flush=True)
+            return True
+    except Exception as e:
+        print(f"[BGM YT SKIP] {e}", flush=True)
     return False
 
 
 def _fetch_bgm_internet_archive(theme, out_wav, work_dir):
-    """Tier 2 (100% Automated): Keyless CC/public-domain orchestral music from Internet Archive."""
     mood_queries = {
         "marvel_epic": "epic orchestral cinematic",
         "dragon_fantasy": "dark cello fantasy orchestral",
@@ -81,40 +74,34 @@ def _fetch_bgm_internet_archive(theme, out_wav, work_dir):
     try:
         r = requests.get(
             "https://archive.org/advancedsearch.php",
-            params={
-                "q": f'mediatype:audio AND ({kw}) AND licenseurl:*creativecommons*',
-                "fl[]": "identifier",
-                "rows": 8,
-                "output": "json",
-            },
-            headers=HTTP_HEADERS,
-            timeout=8,
+            params={"q": f'mediatype:audio AND ({kw}) AND licenseurl:*creativecommons*', "fl[]": "identifier", "rows": 5, "output": "json"},
+            headers=HTTP_HEADERS, timeout=6,
         )
         docs = r.json().get("response", {}).get("docs", []) if r.status_code == 200 else []
         random.shuffle(docs)
-        for d in docs[:4]:
+        for d in docs[:2]:
             ident = d.get("identifier")
             if not ident:
                 continue
-            fr = requests.get(f"https://archive.org/metadata/{ident}/files", headers=HTTP_HEADERS, timeout=7)
+            fr = requests.get(f"https://archive.org/metadata/{ident}/files", headers=HTTP_HEADERS, timeout=5)
             if fr.status_code != 200:
                 continue
             for fobj in fr.json().get("result", []):
                 fname = fobj.get("name", "")
                 fsize = int(fobj.get("size") or 0)
-                if fname.lower().endswith(".mp3") and 400_000 <= fsize <= 12_000_000:
+                if fname.lower().endswith(".mp3") and 400_000 <= fsize <= 10_000_000:
                     dl_url = f"https://archive.org/download/{ident}/{urllib.parse.quote(fname)}"
                     tmp_mp3 = os.path.join(work_dir, "ia_bgm.mp3")
-                    ar = requests.get(dl_url, headers=HTTP_HEADERS, timeout=14)
+                    ar = requests.get(dl_url, headers=HTTP_HEADERS, timeout=10)
                     if ar.status_code == 200 and len(ar.content) > 300_000:
                         with open(tmp_mp3, "wb") as fp:
                             fp.write(ar.content)
                         subprocess.run([
-                            "ffmpeg", "-y", "-ss", "00:00:12", "-t", "58", "-i", tmp_mp3,
+                            "ffmpeg", "-y", "-ss", "00:00:12", "-t", "55", "-i", tmp_mp3,
                             "-vn", "-ar", "44100", "-ac", "2",
                             "-af", "highpass=f=65,lowpass=f=6200",
                             out_wav
-                        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
                         if os.path.exists(out_wav) and os.path.getsize(out_wav) > 200000:
                             print(f"[BGM AUTO-IA] Loaded {ident}/{fname}", flush=True)
                             return True
@@ -124,7 +111,6 @@ def _fetch_bgm_internet_archive(theme, out_wav, work_dir):
 
 
 def _synth_smooth_cinematic_pad(out_wav, theme="mystery_dark", sr=44100):
-    """Tier 3 Fallback: Smooth, warm orchestral string pad (zero harsh synthetic beeps)."""
     dur = 16.0
     n = int(sr * dur)
     two_pi = 2.0 * math.pi

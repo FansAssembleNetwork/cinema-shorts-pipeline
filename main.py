@@ -1,4 +1,5 @@
 import os
+import time
 import shutil
 import tempfile
 from flask import Flask, jsonify, request
@@ -27,6 +28,7 @@ def admin_update_config():
 
 @app.route("/run", methods=["POST", "GET"])
 def run_pipeline():
+    t_start = time.time()
     work_dir = tempfile.mkdtemp(prefix="cinema_short_")
     mode = request.args.get("mode", "scheduled").strip().lower()
     is_preview = mode in ("preview", "unlisted", "test")
@@ -34,27 +36,35 @@ def run_pipeline():
     explicit_slot = request.args.get("slot", "").strip().upper()
 
     try:
+        print(f"[STAGE 1] Reading Sheets (mode={mode}, slot={explicit_slot or 'auto'})", flush=True)
         sheets_svc = get_sheets_service()
         cfg, past_entries, past_urls, past_media_keys = read_control_panel(sheets_svc)
         if not is_preview and cfg.get("STATUS", "ACTIVE").upper() != "ACTIVE":
             return jsonify({"status": "paused"}), 200
 
         slot_tag, publish_at_iso = detect_slot_and_publish_time(explicit_slot=explicit_slot, is_preview=is_preview)
+        print(f"[STAGE 2] Selecting topic for slot={slot_tag} (+{time.time()-t_start:.1f}s)", flush=True)
         topic = select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls)
+
+        print(f"[STAGE 3] Generating script for {topic['upcoming_title']} (+{time.time()-t_start:.1f}s)", flush=True)
         script = generate_validated_script(topic, cfg, past_entries)
         beats = script.get("beats", [])
         if not beats:
             raise RuntimeError("Script engine returned zero beats.")
 
+        print(f"[STAGE 4] Building audio & movie music (+{time.time()-t_start:.1f}s)", flush=True)
         music_query = script.get("music_search_query") or f"{topic['upcoming_title']} theme"
         beat_durs, total_dur, mixed_m4a, bgm_source = build_audio_track(
             beats, cfg, topic.get("music_theme", "mystery_dark"), music_query, work_dir
         )
+
+        print(f"[STAGE 5] Composing visuals & video (+{time.time()-t_start:.1f}s)", flush=True)
         final_mp4 = os.path.join(work_dir, "final_short.mp4")
         visual_sources, real_pct, ai_pct, newly_used_media = compose_final_video(
             script, beat_durs, mixed_m4a, work_dir, final_mp4, past_media_keys=past_media_keys
         )
 
+        print(f"[STAGE 6] Uploading to YouTube (+{time.time()-t_start:.1f}s)", flush=True)
         video_id = upload_scheduled_short(final_mp4, script, publish_at_iso, is_preview=is_preview)
 
         queue_action = "none"
@@ -80,14 +90,17 @@ def run_pipeline():
                 video_id, raw_sources, publish_at_iso, slot_tag, is_preview=is_preview,
             )
 
+        elapsed = round(time.time() - t_start, 1)
+        print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id}", flush=True)
         return jsonify({
-            "status": "success", "version": "v13.2", "slot_tag": slot_tag,
-            "publish_at_ist": publish_at_iso, "story_mode": topic["story_mode"],
-            "music_query": music_query, "bgm_source": bgm_source,
-            "real_pct": real_pct, "ai_pct": ai_pct, "visual_sources": visual_sources,
-            "franchise": script["franchise"], "title": script["title"],
-            "duration_sec": round(total_dur, 2), "queue_action": queue_action,
-            "video_id": video_id, "url": f"https://youtube.com/shorts/{video_id}",
+            "status": "success", "version": "v13.3", "elapsed_sec": elapsed,
+            "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
+            "story_mode": topic["story_mode"], "music_query": music_query,
+            "bgm_source": bgm_source, "real_pct": real_pct, "ai_pct": ai_pct,
+            "visual_sources": visual_sources, "franchise": script["franchise"],
+            "title": script["title"], "duration_sec": round(total_dur, 2),
+            "queue_action": queue_action, "video_id": video_id,
+            "url": f"https://youtube.com/shorts/{video_id}",
         }), 200
     except Exception as e:
         import traceback
@@ -99,4 +112,4 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "version": "v13.2"}), 200
+    return jsonify({"status": "ok", "version": "v13.3"}), 200
