@@ -81,7 +81,7 @@ def run_pipeline():
             )
 
         return jsonify({
-            "status": "success", "version": "v13.1", "slot_tag": slot_tag,
+            "status": "success", "version": "v13.2", "slot_tag": slot_tag,
             "publish_at_ist": publish_at_iso, "story_mode": topic["story_mode"],
             "music_query": music_query, "bgm_source": bgm_source,
             "real_pct": real_pct, "ai_pct": ai_pct, "visual_sources": visual_sources,
@@ -99,4 +99,4 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "version": "v13.1"}), 200
+    return jsonify({"status": "ok", "version": "v13.2"}), 200

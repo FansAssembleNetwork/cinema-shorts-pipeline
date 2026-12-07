@@ -2,12 +2,15 @@ import os
 import re
 import json
 import time
+import requests
 from google import genai
 from google.genai import types
 from topic_selector import is_duplicate_topic
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-PREFERRED_MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash")
+PREFERRED_MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.7-flash")
+CF_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+CF_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
 
 
 def _parse_json_safe(raw_text):
@@ -27,7 +30,7 @@ def _discover_active_flash_models(client):
         for m in client.models.list():
             name = (getattr(m, "name", "") or "").replace("models/", "")
             methods = getattr(m, "supported_generation_methods", None) or []
-            if "flash" in name.lower() and "image" not in name.lower() and "audio" not in name.lower():
+            if "flash" in name.lower() and not any(x in name.lower() for x in ("image", "audio", "omni", "preview", "tts")):
                 if not methods or "generateContent" in methods:
                     found.append(name)
     except Exception:
@@ -35,6 +38,40 @@ def _discover_active_flash_models(client):
     found.sort(reverse=True)
     return found[:4]
 
+
+
+def _call_cloudflare_llm_json(prompt, temperature=0.65):
+    if not (CF_ACCOUNT_ID and CF_API_TOKEN):
+        raise RuntimeError("Cloudflare LLM fallback unavailable (credentials missing)")
+    last_err = None
+    for cf_model in ("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"):
+        try:
+            url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/{cf_model}"
+            r = requests.post(
+                url,
+                headers={"Authorization": f"Bearer {CF_API_TOKEN}", "Content-Type": "application/json"},
+                json={
+                    "messages": [
+                        {"role": "system", "content": "You are a strict JSON generator. Return ONLY a valid JSON object matching the exact schema requested, with no markdown fences or extra text."},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "max_tokens": 3600,
+                    "temperature": temperature,
+                },
+                timeout=45,
+            )
+            if r.status_code != 200:
+                last_err = f"{cf_model}: HTTP {r.status_code} {r.text[:140]}"
+                continue
+            res_val = (r.json().get("result") or {}).get("response")
+            parsed = res_val if isinstance(res_val, dict) else _parse_json_safe(str(res_val or ""))
+            if isinstance(parsed, dict) and parsed.get("beats"):
+                print(f"[SCRIPT FALLBACK] Generated cleanly via Cloudflare {cf_model}", flush=True)
+                return parsed
+            last_err = f"{cf_model}: missing beats in JSON"
+        except Exception as e:
+            last_err = f"{cf_model}: {str(e)[:140]}"
+    raise RuntimeError(f"Cloudflare LLM fallback failed -> {last_err}")
 
 def _call_gemini_json(client, prompt, temperature=0.68):
     tried_errors = []
@@ -74,7 +111,12 @@ def _call_gemini_json(client, prompt, temperature=0.68):
         except Exception as e:
             tried_errors.append(f"{model_id}: {str(e)[:140]}")
 
-    raise RuntimeError("Gemini script generation failed -> " + " | ".join(tried_errors))
+    # Automatic ₹0 fallback to Cloudflare Workers AI when Gemini has a 503 demand spike
+    try:
+        return _call_cloudflare_llm_json(prompt, temperature=temperature)
+    except Exception as cf_err:
+        tried_errors.append(str(cf_err))
+    raise RuntimeError("All LLM providers failed -> " + " | ".join(tried_errors))
 
 
 def generate_validated_script(topic_packet, cfg, past_entries):
