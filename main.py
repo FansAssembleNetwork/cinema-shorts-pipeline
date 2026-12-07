@@ -1,0 +1,82 @@
+import os
+import shutil
+import tempfile
+from flask import Flask, jsonify, request
+
+from topic_selector import (
+    get_sheets_service, read_control_panel, select_topic_packet,
+    enqueue_part1_cliffhanger, mark_part2_completed, log_published_short,
+)
+from script_engine import generate_validated_script
+from audio_mixer import build_audio_track
+from visual_composer import compose_final_video
+from youtube_uploader import detect_slot_and_publish_time, upload_scheduled_short
+
+app = Flask(__name__)
+
+
+@app.route("/run", methods=["POST", "GET"])
+def run_pipeline():
+    work_dir = tempfile.mkdtemp(prefix="cinema_short_")
+    mode = request.args.get("mode", "scheduled").strip().lower()
+    is_preview = mode in ("preview", "unlisted", "test")
+    skip_log = request.args.get("nolog", "").strip().lower() in ("1", "true", "yes")
+    explicit_slot = request.args.get("slot", "").strip().upper()
+
+    try:
+        sheets_svc = get_sheets_service()
+        cfg, past_entries, past_urls, recent_rumors = read_control_panel(sheets_svc)
+        if not is_preview and cfg.get("STATUS", "ACTIVE").upper() != "ACTIVE":
+            return jsonify({"status": "paused"}), 200
+
+        slot_tag, publish_at_iso = detect_slot_and_publish_time(explicit_slot=explicit_slot)
+        topic = select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, recent_rumors)
+        script = generate_validated_script(topic, past_entries)
+        beats = script.get("beats", [])
+        if not beats:
+            raise RuntimeError("Script engine returned zero beats.")
+
+        beat_durs, total_dur, mixed_m4a = build_audio_track(beats, cfg, work_dir)
+        final_mp4 = os.path.join(work_dir, "final_short.mp4")
+        compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4)
+
+        video_id = upload_scheduled_short(final_mp4, script, publish_at_iso, is_preview=is_preview)
+
+        queue_action = "none"
+        if not skip_log:
+            if topic["story_mode"] == "PART1_CLIFFHANGER":
+                sid = enqueue_part1_cliffhanger(
+                    sheets_svc, script["franchise"], script["title"],
+                    script.get("cliffhanger_hook", script["title"]), script.get("part2_resolution_notes", ""),
+                )
+                queue_action = f"enqueued_{sid}"
+            elif topic["story_mode"] == "PART2_RESOLUTION" and topic.get("queue_row_number"):
+                mark_part2_completed(sheets_svc, topic["queue_row_number"])
+                queue_action = f"completed_row_{topic['queue_row_number']}"
+
+            raw_sources = " | ".join(f"{c.get('title', '')} | {c.get('link', '')}" for c in topic.get("live_clues", []))
+            log_published_short(
+                sheets_svc, script["title"],
+                f"[{topic['story_mode']}|{topic.get('content_pillar','')}] {topic['franchise']}: {topic['upcoming_title']}",
+                video_id, raw_sources, publish_at_iso if not is_preview else "UNLISTED_PREVIEW", slot_tag, is_preview=is_preview,
+            )
+
+        return jsonify({
+            "status": "success", "version": "v10.0", "slot_tag": slot_tag,
+            "publish_at_ist": publish_at_iso if not is_preview else "unlisted",
+            "story_mode": topic["story_mode"], "franchise": script["franchise"],
+            "title": script["title"], "duration_sec": round(total_dur, 2),
+            "queue_action": queue_action, "video_id": video_id,
+            "url": f"https://youtube.com/shorts/{video_id}",
+        }), 200
+    except Exception as e:
+        import traceback
+        print(f"[PIPELINE ERROR] {e}\n{traceback.format_exc()}", flush=True)
+        return jsonify({"status": "error", "error": str(e)}), 500
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+@app.route("/health", methods=["GET"])
+def health():
+    return jsonify({"status": "ok", "version": "v10.0"}), 200
