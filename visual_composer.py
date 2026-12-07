@@ -182,35 +182,49 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
     return None
 
 
+def _get_yt_cookies_path():
+    b64 = os.environ.get("YT_COOKIES_B64", "").strip()
+    if not b64:
+        return None
+    path = "/tmp/yt_cookies.txt"
+    if not os.path.exists(path):
+        with open(path, "wb") as f:
+            f.write(base64.b64decode(b64))
+    return path
+
+
 def _resolve_ytdlp_stream_fast(target, state):
     if state["ytdlp_blocked"]:
         return None, None
+    cmd = [
+        "yt-dlp", "--no-playlist", "--no-warnings", "--force-ipv4",
+        "--js-runtimes", "deno",
+        "--print", "id", "--print", "urls",
+        "-f", "best[height<=720][ext=mp4]/best[height<=720]",
+    ]
+    ck = _get_yt_cookies_path()
+    if ck:
+        cmd.extend(["--cookies", ck])
+    cmd.append(target)
+
     try:
-        proc = subprocess.run(
-            [
-                "yt-dlp", "--no-playlist", "--no-warnings",
-                "--extractor-args", "youtube:player_client=android_vr,ios",
-                "--print", "id", "--print", "urls",
-                "-f", "best[height<=720][ext=mp4]/best[height<=720]",
-                target,
-            ],
-            capture_output=True, text=True, timeout=8
-        )
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
         lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
         if len(lines) >= 2 and lines[1].startswith("http"):
             return lines[0], lines[1]
+        err_snip = (proc.stderr or "").strip().replace("\n", " ")[:220]
+        print(f"[YTDLP CIRCUIT OPEN] target={target} err={err_snip}", flush=True)
         state["ytdlp_blocked"] = True
-        print("[YTDLP CIRCUIT OPEN] YouTube blocked/empty; using TMDB + FLUX for remaining beats.", flush=True)
-    except Exception:
+    except Exception as e:
+        print(f"[YTDLP CIRCUIT OPEN] timeout/exc: {e}", flush=True)
         state["ytdlp_blocked"] = True
-        print("[YTDLP CIRCUIT OPEN] yt-dlp timed out; using TMDB + FLUX for remaining beats.", flush=True)
     return None, None
 
 
 def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, narration, dur, out_mp4, work_dir, idx, claim_fn, state):
     if state["ytdlp_blocked"] or state["vision_blocked"]:
         return None, None, None
-    target = f"https://www.youtube.com/watch?v={yt_keys[0]}" if yt_keys else (f"ytsearch1:{scene_query}" if scene_query else None)
+    target = f"ytsearch1:{scene_query} clip" if scene_query else (f"https://www.youtube.com/watch?v={yt_keys[0]}" if yt_keys else None)
     if not target:
         return None, None, None
 
@@ -220,7 +234,7 @@ def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, na
 
     base_off = (idx % 3) * 10
     cand_frames = []
-    for t_i, ts in enumerate((18 + base_off, 52 + base_off)):
+    for t_i, ts in enumerate((8 + (idx % 3) * 4, 22 + (idx % 3) * 5)):
         mkey = f"yt:{vid_id}:{ts // 15}"
         if not claim_fn(mkey, dry_run=True):
             continue
@@ -335,7 +349,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, fallback_assets, work_dir
     if vmode == "real_scene":
         assets = entity_cache.get(entity) or fallback_assets
 
-        if idx < 6 and not state["ytdlp_blocked"] and not state["vision_blocked"]:
+        if idx < 10 and not state["ytdlp_blocked"] and not state["vision_blocked"]:
             clip_mp4 = os.path.join(work_dir, f"real_clip_{idx:02d}.mp4")
             mp4_p, ref_jpg, mkey = _extract_unique_moving_scene_clip(
                 beat.get("scene_clip_query") or f"{entity} {expected} scene",
