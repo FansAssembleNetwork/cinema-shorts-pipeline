@@ -4,6 +4,7 @@ import json
 import time
 from google import genai
 from google.genai import types
+from topic_selector import is_duplicate_topic
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 PREFERRED_MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash")
@@ -81,7 +82,7 @@ def generate_validated_script(topic_packet, cfg, past_entries):
     mode = topic_packet["story_mode"]
     pillar = topic_packet.get("content_pillar", "SCENE_DECODE_TO_THEORY")
     channel_brief = cfg.get("CONTENT_PROMPT", "")
-    avoid_titles = "\n".join(f"- {t}" for t in past_entries[:30]) or "None"
+    avoid_titles = "\n".join(f"- {t}" for t in past_entries[-45:]) or "None"
 
     clues_text = "\n\n".join(
         f"- [{c.get('source', 'Source')}] {c.get('title', '')}\n  {c.get('summary', '')}"
@@ -106,11 +107,11 @@ def generate_validated_script(topic_packet, cfg, past_entries):
     else:
         ending_rule = (
             "STANDALONE CURIOSITY ARC:\n"
-            "- Decode 2 real, verifiable details from an iconic scene/trailer/post-credits moment, then escalate into a gripping theory.\n"
+            "- Decode 2 real, verifiable details from iconic canon scenes/trailers/post-credits moments, then escalate into a gripping theory.\n"
             "- Final beat MUST say: \"Genius theory or total stretch? Comment your guess, hit like, and subscribe for the next breakdown!\""
         )
 
-    prompt = f"""
+    base_prompt = f"""
 You are the lead writer & visual director for a viral movie & series breakdown YouTube Shorts channel (style: New Rockstars meets Easter Eggs Vault).
 
 CHANNEL MISSION (FROM CONFIG):
@@ -125,29 +126,29 @@ KEY ANGLE: {topic_packet['theory_angle']}
 VERIFIED NEWS & FAN RESEARCH:
 {clues_text}
 
-DO NOT REPEAT THESE RECENT TOPICS:
+STRICT ANTI-REPEAT BAN LIST (DO NOT REPEAT ANY OF THESE PAST SHORTS OR PREMISES):
 {avoid_titles}
 
-STRICT AUDIO-VISUAL SYNC RULES:
-1. 12 BEATS (105 to 130 total words = 38 to 46 seconds). Every beat is 7 to 11 crisp, concrete visual words. ZERO greetings, ZERO made-up fake runes/lore.
-2. OPTIONAL DIALOGUE: Keep `speaker: "NARRATOR"` for almost all beats. ONLY use `speaker: "ALT"` for 1 short punchy question/reaction beat if it sharpens the twist.
-3. EXACT PER-BEAT VISUAL MATCHING (CRITICAL — NEVER SHOW RANDOM POSTERS!):
-   For EVERY SINGLE BEAT, specify:
-   - `visual_mode`:
-     * `"ai_scene"` whenever the beat mentions a specific unfilmed scene, theory visual, iconic object, or character moment that generic backdrops won't match (e.g., Loki's glowing green Yggdrasil timeline tree, Doctor Doom's iron mask and emerald hooded cloak, a decaying universe branch, Council of Kangs, Spider-Man facing Doom). Aim for **7 to 10 `"ai_scene"` beats** so almost every single line matches 100%!
-     * `"tmdb_still"` ONLY when a real still from a specific released movie/TV show fits well (e.g., Tony Stark in Endgame, Loki at the TVA, Spider-Man in No Way Home).
-   - `beat_tmdb_title`: The EXACT released movie/TV show title for THIS beat (e.g., `"Loki"`, `"Spider-Man: No Way Home"`, `"Avengers: Endgame"`, `"Ant-Man and the Wasp: Quantumania"`, `"Dune: Part Two"`). NEVER reuse one movie title across unrelated beats!
-   - `expected_subject`: Short 3-6 word description of what MUST appear in the image for Vision verification (e.g., `"glowing green multiverse tree in space"`, `"armored villain in green hooded cloak"`, `"Spider-Man in red and blue suit"`).
-   - `ai_scene_prompt`: Ultra-vivid, concrete 35-55 word cinematic film-still prompt for FLUX describing exact subject, costume/colors, facial expression, environment, dramatic volumetric lighting, shallow depth of field, movie still look, NO text, NO letters, NO collage, NO poster layout.
-   - `scene_clip_query`: Exact 4-6 word YouTube scene search query for this specific moment (e.g., `"Loki season 2 Yggdrasil tree scene"`).
-   - `callout_type`: `"red_arrow"` or `"red_circle"` on AT MOST 2 beats where one clear object is explicitly pointed out; `"none"` otherwise.
-   - `callout_target`: Exact 2-4 word object name if `callout_type != "none"`, else `""`.
-4. MOVIE-MATCHED MUSIC: Output a 3-6 word `music_search_query` matching this movie/series' iconic sound.
+STRICT VARIABLE HYBRID VISUAL RULES (40% MINIMUM AI, UP TO 60% REAL CUTS):
+1. 12 BEATS (105 to 130 total words = 38 to 46 seconds). Every beat is 7 to 11 crisp, concrete visual words.
+   - NEVER invent fake trailer timestamps or "frame four" details for unreleased projects. Ground clues in real canon scenes, confirmed news, or clearly framed fan theories.
+2. OPTIONAL DIALOGUE: Keep `speaker: "NARRATOR"` for most beats. Use `speaker: "ALT"` for at most 1-2 short reaction/question lines ONLY when it sharpens pacing.
+3. VISUAL ALLOCATION (OUT OF 12 BEATS):
+   - Tag **AT LEAST 5 BEATS (40%+ minimum)** as `visual_mode: "ai_scene"` for unfilmed upcoming twists (e.g., *Avengers: Doomsday* concepts, hypothetical reveals, close-up mystery props, unreachable book-only scenes).
+   - Tag **UP TO 7 BEATS (max 60%)** as `visual_mode: "real_scene"` for moments from ALREADY RELEASED movies/series (the pipeline automatically expands AI if a matching real cut can't be verified).
+   - ZERO REPEATED VISUALS: Every single beat MUST have a completely distinct visual subject, camera angle, and `ai_scene_prompt`—never describe the same image twice across beats!
+   - For every `"real_scene"` beat, set `beat_tmdb_title` to an **ALREADY RELEASED** movie or TV show (e.g., `"Avengers: Endgame"`, `"Loki"`, `"Spider-Man: No Way Home"`, `"Dune: Part Two"`, `"Harry Potter and the Philosopher's Stone"`).
+   - `scene_clip_query`: Specific 4-7 word YouTube scene search query for that exact moment.
+   - `expected_subject`: 3-6 word description of what MUST appear on screen so Vision verifies audio-visual sync.
+   - `ai_scene_prompt`: Vivid 35-55 word cinematic 35mm movie-still prompt (no text, no watermark, no poster) used on `ai_scene` beats AND as seamless dynamic expansion if a real cut isn't found.
+   - `callout_type`: `"red_arrow"` or `"red_circle"` on AT MOST 2 beats where one specific object/detail is clearly visible; `"none"` otherwise.
+   - `callout_target`: Exact 2-4 word physical object to highlight if `callout_type != "none"`, else `""`.
+4. MOVIE-MATCHED MUSIC: Output a 3-6 word `music_search_query` matching this franchise's iconic sound.
 5. {ending_rule}
 
 Return STRICT JSON:
 {{
-  "title": "High-curiosity title under 62 chars with 1 emoji ending in #Shorts",
+  "title": "High-curiosity, unique title under 62 chars with 1 emoji ending in #Shorts",
   "description": "2-sentence curiosity summary + 'New breakdowns & theories drop daily at 6:16 PM & 1:13 AM IST 👀' + 'Images & metadata via TMDB.' + 4-5 targeted hashtags",
   "franchise": "{topic_packet['franchise']}",
   "tmdb_search_title": "{topic_packet.get('tmdb_fallback', topic_packet['upcoming_title'])}",
@@ -159,11 +160,11 @@ Return STRICT JSON:
     {{
       "speaker": "NARRATOR | ALT",
       "narration": "7 to 11 crisp, visual words",
-      "visual_mode": "ai_scene | tmdb_still",
-      "beat_tmdb_title": "Exact released movie or series for THIS beat",
+      "visual_mode": "real_scene | ai_scene",
+      "beat_tmdb_title": "Already-released movie or TV show title where this scene exists",
       "expected_subject": "3 to 6 word visual subject that must appear on screen",
-      "ai_scene_prompt": "Ultra-vivid cinematic film still prompt describing exact scene, lighting, colors, composition, no text, no poster",
-      "scene_clip_query": "Exact YouTube scene query for this beat",
+      "scene_clip_query": "Exact YouTube scene or official trailer clip query",
+      "ai_scene_prompt": "Unique vivid 35mm cinematic movie still prompt describing exact scene, lighting, colors, no text, no poster",
       "callout_type": "none | red_arrow | red_circle",
       "callout_target": "",
       "motion": "zoom_in | zoom_out | pan_left | pan_right | shake_hit",
@@ -172,4 +173,16 @@ Return STRICT JSON:
   ]
 }}
 """
-    return _call_gemini_json(client, prompt, temperature=0.68)
+    script = _call_gemini_json(client, base_prompt, temperature=0.70)
+
+    # Anti-repeat guard: if generated title/hook duplicates a previously published Short, retry once with fresh angle
+    if mode != "PART2_RESOLUTION" and is_duplicate_topic(script.get("title", ""), "", past_entries, set()):
+        print(f"[DEDUP RETRY] Title '{script.get('title')}' overlapped past Shorts; regenerating fresh angle...", flush=True)
+        retry_prompt = (
+            base_prompt
+            + f"\n\nCRITICAL CORRECTION: Your previous draft title '{script.get('title')}' was too close to an already published Short. "
+              f"Pick a COMPLETELY DIFFERENT scene, character clue, and title within {topic_packet['franchise']}!"
+        )
+        script = _call_gemini_json(client, retry_prompt, temperature=0.82)
+
+    return script

@@ -35,7 +35,7 @@ def run_pipeline():
 
     try:
         sheets_svc = get_sheets_service()
-        cfg, past_entries, past_urls = read_control_panel(sheets_svc)
+        cfg, past_entries, past_urls, past_media_keys = read_control_panel(sheets_svc)
         if not is_preview and cfg.get("STATUS", "ACTIVE").upper() != "ACTIVE":
             return jsonify({"status": "paused"}), 200
 
@@ -51,7 +51,9 @@ def run_pipeline():
             beats, cfg, topic.get("music_theme", "mystery_dark"), music_query, work_dir
         )
         final_mp4 = os.path.join(work_dir, "final_short.mp4")
-        visual_sources = compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4)
+        visual_sources, real_pct, ai_pct, newly_used_media = compose_final_video(
+            script, beat_durs, mixed_m4a, work_dir, final_mp4, past_media_keys=past_media_keys
+        )
 
         video_id = upload_scheduled_short(final_mp4, script, publish_at_iso, is_preview=is_preview)
 
@@ -68,6 +70,10 @@ def run_pipeline():
                 queue_action = f"completed_row_{topic['queue_row_number']}"
 
             raw_sources = " | ".join(f"{c.get('title', '')} | {c.get('link', '')}" for c in topic.get("live_clues", []))
+            if newly_used_media:
+                media_tag = f"[MEDIA:{','.join(newly_used_media)}]"
+                raw_sources = f"{raw_sources} | {media_tag}" if raw_sources else media_tag
+
             log_published_short(
                 sheets_svc, script["title"],
                 f"[{topic['story_mode']}|{topic.get('content_pillar','')}] {topic['franchise']}: {topic['upcoming_title']}",
@@ -75,9 +81,10 @@ def run_pipeline():
             )
 
         return jsonify({
-            "status": "success", "version": "v12.0", "slot_tag": slot_tag,
+            "status": "success", "version": "v13.1", "slot_tag": slot_tag,
             "publish_at_ist": publish_at_iso, "story_mode": topic["story_mode"],
-            "music_query": music_query, "bgm_source": bgm_source, "visual_sources": visual_sources,
+            "music_query": music_query, "bgm_source": bgm_source,
+            "real_pct": real_pct, "ai_pct": ai_pct, "visual_sources": visual_sources,
             "franchise": script["franchise"], "title": script["title"],
             "duration_sec": round(total_dur, 2), "queue_action": queue_action,
             "video_id": video_id, "url": f"https://youtube.com/shorts/{video_id}",
@@ -92,4 +99,4 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "version": "v12.0"}), 200
+    return jsonify({"status": "ok", "version": "v13.1"}), 200
