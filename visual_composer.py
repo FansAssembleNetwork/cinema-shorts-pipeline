@@ -441,16 +441,17 @@ def _render_caption_png(text_chunk, out_png):
 
 
 def _motion_expr(motion, nf):
+    """2x supersampled Ken Burns motion (2160x3840 -> 1080x1920) to eliminate zoompan micro-vibration."""
     m = (motion or "zoom_in").lower()
+    pre = "scale=2160:3840:flags=bilinear"
+    denom = max(1, nf - 1)
     if m == "zoom_out":
-        return f"zoompan=z='max(1.10-0.0018*on,1.0)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={nf}:s=720x1280:fps={FPS},scale={VIDEO_W}:{VIDEO_H}:flags=bilinear,setsar=1"
+        return f"{pre},zoompan=z='1.08-0.07*(on/{denom})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={nf}:s={VIDEO_W}x{VIDEO_H}:fps={FPS},setsar=1"
     if m == "pan_left":
-        return f"zoompan=z='1.08':x='max(0,(iw-iw/zoom)*(1-on/{nf}))':y='ih/2-(ih/zoom/2)':d={nf}:s=720x1280:fps={FPS},scale={VIDEO_W}:{VIDEO_H}:flags=bilinear,setsar=1"
+        return f"{pre},zoompan=z='1.07':x='(iw-iw/zoom)*(1-on/{denom})':y='ih/2-(ih/zoom/2)':d={nf}:s={VIDEO_W}x{VIDEO_H}:fps={FPS},setsar=1"
     if m == "pan_right":
-        return f"zoompan=z='1.08':x='min(iw-iw/zoom,(iw-iw/zoom)*(on/{nf}))':y='ih/2-(ih/zoom/2)':d={nf}:s=720x1280:fps={FPS},scale={VIDEO_W}:{VIDEO_H}:flags=bilinear,setsar=1"
-    if m == "shake_hit":
-        return f"zoompan=z='if(lt(on,5),1.11-0.008*on,min(zoom+0.0016,1.10))':x='iw/2-(iw/zoom/2)+if(lt(on,6),14*sin(on*3.5),0)':y='ih/2-(ih/zoom/2)':d={nf}:s=720x1280:fps={FPS},scale={VIDEO_W}:{VIDEO_H}:flags=bilinear,setsar=1"
-    return f"zoompan=z='min(zoom+0.0018,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={nf}:s=720x1280:fps={FPS},scale={VIDEO_W}:{VIDEO_H}:flags=bilinear,setsar=1"
+        return f"{pre},zoompan=z='1.07':x='(iw-iw/zoom)*(on/{denom})':y='ih/2-(ih/zoom/2)':d={nf}:s={VIDEO_W}x{VIDEO_H}:fps={FPS},setsar=1"
+    return f"{pre},zoompan=z='1.01+0.07*(on/{denom})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={nf}:s={VIDEO_W}x{VIDEO_H}:fps={FPS},setsar=1"
 
 
 def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_media_keys=None):
