@@ -176,7 +176,7 @@ def _synth_line(text, voice_name, pause_ms, raw_mp3, trimmed_wav):
     resp = client.synthesize_speech(input=texttospeech.SynthesisInput(text=_clean_for_tts(text)), voice=voice, audio_config=cfg)
     with open(raw_mp3, "wb") as f:
         f.write(resp.audio_content)
-    pad_sec = max(0.08, min(0.24, (pause_ms or 90) / 1000.0))
+    pad_sec = max(0.04, min(0.16, (pause_ms or 55) / 1000.0))
     subprocess.run([
         "ffmpeg", "-y", "-i", raw_mp3,
         "-af", f"silenceremove=start_periods=1:start_duration=0:start_threshold=-48dB:detection=peak,"
@@ -201,7 +201,7 @@ def build_audio_track(beats, cfg, music_theme, music_query, work_dir):
             raw_p = os.path.join(work_dir, f"tts_{idx}.mp3")
             trim_p = os.path.join(work_dir, f"trim_{idx}.wav")
             beat_wavs[idx] = trim_p
-            futs[ex.submit(_synth_line, b["narration"], voice, int(b.get("pause_after_ms") or 90), raw_p, trim_p)] = idx
+            futs[ex.submit(_synth_line, b["narration"], voice, int(b.get("pause_after_ms") or 55), raw_p, trim_p)] = idx
         for f in as_completed(futs):
             beat_durs[futs[f]] = f.result()
 
