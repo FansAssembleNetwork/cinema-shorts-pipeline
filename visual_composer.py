@@ -21,8 +21,14 @@ TMDB_API_KEY = os.environ.get("TMDB_API_KEY", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 CF_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CF_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+HF_API_TOKEN = os.environ.get("HF_API_TOKEN", "").strip()
+POLLINATIONS_API_KEY = os.environ.get("POLLINATIONS_API_KEY", "").strip()
 
 HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
+
+_POLLINATIONS_LOCK = threading.Lock()
+_POLLINATIONS_NEXT_TS = 0.0
+_HF_SEM = threading.Semaphore(2)
 
 
 def _load_font(size):
@@ -35,29 +41,28 @@ def _load_font(size):
 def _gemini_vision_rest(parts, state):
     if state["vision_blocked"] or not GEMINI_API_KEY:
         return None
-    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
-    try:
-        r = requests.post(
-            url,
-            headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY},
-            json={
-                "contents": [{"parts": parts}],
-                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
-            },
-            timeout=(4, 14),
-        )
-        if r.status_code in (429, 500, 503, 504):
-            state["vision_blocked"] = True
-            print(f"[VISION CIRCUIT OPEN] HTTP {r.status_code}; skipping Vision for remaining beats.", flush=True)
-            return None
-        if r.status_code != 200:
-            return None
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-        return json.loads(text)
-    except Exception as e:
-        state["vision_blocked"] = True
-        print(f"[VISION CIRCUIT OPEN] {str(e)[:120]}", flush=True)
-        return None
+    for v_model in ("gemini-3.5-flash-lite", "gemini-3.8-flash"):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{v_model}:generateContent"
+        try:
+            r = requests.post(
+                url,
+                headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY},
+                json={
+                    "contents": [{"parts": parts}],
+                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+                },
+                timeout=(4, 15),
+            )
+            if r.status_code == 200:
+                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                return json.loads(text)
+            if r.status_code not in (429, 500, 503, 504):
+                return None
+        except Exception:
+            continue
+    state["vision_blocked"] = True
+    print("[VISION CIRCUIT OPEN] Vision models unavailable; skipping Vision for remaining beats.", flush=True)
+    return None
 
 
 def _frame_image_9x16(img_bytes, out_jpg):
@@ -87,7 +92,7 @@ def _build_clean_ai_prompt(prompt_text, beat_idx=0):
 
 
 def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
-    """Primary free AI generator (4 steps saves ~33% Neurons vs 6 steps so daily 10k cap lasts easily)."""
+    """Tier 1: Cloudflare Workers AI FLUX.1 Schnell (4 steps ~= 58 Neurons/image)."""
     if (state and state.get("cf_blocked")) or not (CF_ACCOUNT_ID and CF_API_TOKEN):
         return False
     url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
@@ -102,7 +107,7 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
         if r.status_code == 429:
             if state is not None:
                 state["cf_blocked"] = True
-            print(f"[CF FLUX QUOTA] HTTP 429; switching remaining AI beats to backup generator.", flush=True)
+            print("[CF FLUX QUOTA] HTTP 429; switching remaining AI beats to backup generator.", flush=True)
             return False
         if r.status_code != 200:
             print(f"[CF FLUX ERR] HTTP {r.status_code}: {r.text[:140]}", flush=True)
@@ -115,34 +120,80 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
     return False
 
 
-POLLINATIONS_SEM = threading.Semaphore(2)
+def _generate_flux_huggingface(prompt_text, out_jpg, beat_idx=0, state=None):
+    """Tier 2: Hugging Face Inference Providers FLUX.1 Schnell (free tier via HF_API_TOKEN)."""
+    if (state and state.get("hf_blocked")) or not HF_API_TOKEN:
+        return False
+    url = "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
+    clean_prompt = _build_clean_ai_prompt(prompt_text, beat_idx)[:600]
+    for attempt in range(2):
+        try:
+            with _HF_SEM:
+                r = requests.post(
+                    url,
+                    headers={
+                        "Authorization": f"Bearer {HF_API_TOKEN}",
+                        "Content-Type": "application/json",
+                        "Accept": "image/jpeg",
+                    },
+                    json={"inputs": clean_prompt, "parameters": {"width": 768, "height": 1344, "num_inference_steps": 4}},
+                    timeout=(8, 35),
+                )
+            if r.status_code == 200 and len(r.content) > 20000 and r.headers.get("Content-Type", "").startswith("image/"):
+                return _frame_image_9x16(r.content, out_jpg)
+            if r.status_code in (401, 402, 403):
+                if state is not None:
+                    state["hf_blocked"] = True
+                print(f"[HF FLUX BLOCKED] HTTP {r.status_code}: {r.text[:140]}", flush=True)
+                return False
+            print(f"[HF FLUX RETRY {attempt+1}] beat={beat_idx} status={r.status_code}", flush=True)
+        except Exception as e:
+            print(f"[HF FLUX RETRY {attempt+1}] beat={beat_idx} err={str(e)[:120]}", flush=True)
+        time.sleep(2.5)
+    return False
 
 
-def _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=0):
-    """Throttled backup AI image generator with retry + turbo fallback to avoid 429/timeout under parallel load."""
-    clean_prompt = _build_clean_ai_prompt(prompt_text, beat_idx)[:420]
-    for attempt, model_name in enumerate(("flux", "flux", "turbo")):
+def _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=0, state=None):
+    """Tier 3: Strictly serialized Pollinations fallback (1 request at a time + 16s IP cooldown to avoid 402 queue lockouts)."""
+    global _POLLINATIONS_NEXT_TS
+    if state and state.get("pollinations_blocked"):
+        return False
+    clean_prompt = _build_clean_ai_prompt(prompt_text, beat_idx)[:380]
+    headers = dict(HTTP_HEADERS)
+    if POLLINATIONS_API_KEY:
+        headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY}"
+
+    for attempt in range(3):
         seed = random.randint(1000, 999999)
         url = (
             f"https://image.pollinations.ai/prompt/{urllib.parse.quote(clean_prompt)}"
-            f"?width=768&height=1344&model={model_name}&nologo=true&seed={seed}"
+            f"?width=768&height=1344&model=sana&nologo=true&seed={seed}"
         )
-        try:
-            with POLLINATIONS_SEM:
-                r = requests.get(url, headers=HTTP_HEADERS, timeout=(8, 40))
-            if r.status_code == 200 and len(r.content) > 20000 and r.headers.get("Content-Type", "").startswith("image/"):
-                return _frame_image_9x16(r.content, out_jpg)
-            print(f"[POLLINATIONS RETRY {attempt+1}] beat={beat_idx} model={model_name} status={r.status_code}", flush=True)
-        except Exception as e:
-            print(f"[POLLINATIONS RETRY {attempt+1}] beat={beat_idx} err={str(e)[:120]}", flush=True)
-        time.sleep(2.5 * (attempt + 1))
+        with _POLLINATIONS_LOCK:
+            now = time.time()
+            if not POLLINATIONS_API_KEY and now < _POLLINATIONS_NEXT_TS:
+                time.sleep(_POLLINATIONS_NEXT_TS - now)
+            try:
+                r = requests.get(url, headers=headers, timeout=(8, 40))
+                if r.status_code == 200 and len(r.content) > 15000 and r.headers.get("Content-Type", "").startswith("image/"):
+                    _POLLINATIONS_NEXT_TS = time.time() + (1.0 if POLLINATIONS_API_KEY else 16.0)
+                    return _frame_image_9x16(r.content, out_jpg)
+                retry_after = float(r.headers.get("Retry-After") or 0)
+                cooldown = max(retry_after, 18.0 * (attempt + 1))
+                _POLLINATIONS_NEXT_TS = time.time() + cooldown
+                print(f"[POLLINATIONS RETRY {attempt+1}] beat={beat_idx} status={r.status_code} cooldown={cooldown:.0f}s", flush=True)
+            except Exception as e:
+                _POLLINATIONS_NEXT_TS = time.time() + 16.0
+                print(f"[POLLINATIONS RETRY {attempt+1}] beat={beat_idx} err={str(e)[:120]}", flush=True)
     return False
 
 
 def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None):
     if _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=beat_idx, state=state):
         return "flux_ai"
-    if _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=beat_idx):
+    if _generate_flux_huggingface(prompt_text, out_jpg, beat_idx=beat_idx, state=state):
+        return "hf_flux_ai"
+    if _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=beat_idx, state=state):
         return "pollinations_ai"
     return None
 
@@ -295,7 +346,6 @@ def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, na
     if not cand_frames:
         return None, None
 
-    # Use Vision if available; if Vision is 503-down, trust the targeted YouTube scene search at the first valid timestamp
     if not state["vision_blocked"]:
         best_idx = _vision_pick_best_image([fp for _, _, fp in cand_frames], expected_subject, narration, state, min_score=6)
         if best_idx is None:
@@ -331,11 +381,6 @@ def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, na
 
 
 def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state):
-    """
-    Zero-Poster-Flood Hybrid Resolver:
-    1. For `real_scene` beats: try popular YouTube scene/post-credit clip -> Vision-verified non-poster TMDB still for THAT exact entity.
-    2. Never blindly dump unrelated Endgame posters! If no verified real scene is available, generate exact matching AI scene (Cloudflare FLUX -> Pollinations FLUX backup).
-    """
     vmode = (beat.get("visual_mode") or "ai_scene").lower()
     entity = (beat.get("beat_tmdb_title") or "").strip()
     expected = (beat.get("expected_subject") or beat.get("narration") or "").strip()
@@ -345,7 +390,6 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     if vmode == "real_scene":
         assets = entity_cache.get(entity) or {"stills": [], "yt_keys": []}
 
-        # Tier 1: Real moving YouTube scene / post-credit clip
         if idx < 10 and not state["ytdlp_blocked"]:
             clip_mp4 = os.path.join(work_dir, f"real_clip_{idx:02d}.mp4")
             mp4_p, mkey = _extract_unique_moving_scene_clip(
@@ -363,7 +407,6 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if mp4_p:
                 return idx, mp4_p, True, f"real_video:{entity}", mkey
 
-        # Tier 2: Strictly Vision-verified real scene still from THIS beat's exact entity (never generic fallback!)
         stills = assets.get("stills", [])
         unused_stills = [u for u in stills if claim_fn(f"tmdb:{os.path.basename(u)}", dry_run=True)]
         if unused_stills and not state["vision_blocked"]:
@@ -385,13 +428,12 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                         os.replace(chosen_cp, out_jpg)
                         return idx, out_jpg, False, f"real_tmdb_still:{entity}", chosen_key
 
-    # Primary AI path (both explicit >=40% AI beats AND dynamic fallback when no matching real scene exists)
     ai_tag = _generate_ai_scene(ai_prompt, out_jpg, beat_idx=idx, state=state)
     if ai_tag:
         tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_dynamic"
         return idx, out_jpg, False, tag, None
 
-    raise RuntimeError(f"Both AI image generators failed on beat {idx}; aborting rather than posting unrelated movie posters.")
+    raise RuntimeError(f"All AI image generators failed on beat {idx}; aborting rather than posting unrelated movie posters.")
 
 
 def _render_caption_png(text_chunk, out_png):
@@ -466,7 +508,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     media_lock = threading.Lock()
     used_media = set(past_media_keys or [])
     newly_used_media = []
-    state = {"ytdlp_blocked": False, "vision_blocked": False, "cf_blocked": False}
+    state = {"ytdlp_blocked": False, "vision_blocked": False, "cf_blocked": False, "hf_blocked": False, "pollinations_blocked": False}
 
     def claim_media(key, dry_run=False):
         if not key:
@@ -524,7 +566,6 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
             fc.append(f"[base][1:v]overlay=0:0[c1]")
             curr = "c1"
 
-        # Zero arrows or circles drawn
         fc.append(f"[{curr}]format=yuv420p[vout]")
         subprocess.run([
             "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", "[vout]",
