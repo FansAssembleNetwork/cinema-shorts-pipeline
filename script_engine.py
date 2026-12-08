@@ -42,19 +42,18 @@ def _parse_json_safe(raw_text):
 
 
 def _validate_script_quality(script):
-    """Reject choppy, hollow trailer-cliche scripts before TTS/video ever runs."""
     if not isinstance(script, dict):
         return False, "Output is not a JSON object"
     beats = script.get("beats") or []
-    if len(beats) < 10:
-        return False, f"Only {len(beats)} beats (need 11-13)"
+    if len(beats) < 10 or len(beats) > 13:
+        return False, f"Got {len(beats)} beats (need 11-12 so video stays under 55 seconds)"
 
     narration_lines = [(b.get("narration") or "").strip() for b in beats]
     full_text = " ".join(narration_lines).lower()
     total_words = sum(len(ln.split()) for ln in narration_lines)
 
-    if total_words < 95:
-        return False, f"Too short ({total_words} words; need 105-135 words with concrete clues)"
+    if total_words < 92 or total_words > 128:
+        return False, f"Word count {total_words} out of range (need 98-122 words for 40-52s Short)"
 
     short_beats = sum(1 for ln in narration_lines if len(ln.split()) < 6)
     if short_beats > 2:
@@ -89,17 +88,15 @@ def _call_gemini_rest_json(model_id, prompt, temperature=0.68):
 
 
 def _call_cloudflare_70b_json(prompt, temperature=0.70):
-    """High-quality fallback using ONLY Llama 3.3 70B (drops weak 8B model completely)."""
     if not (CF_ACCOUNT_ID and CF_API_TOKEN):
         raise RuntimeError("Cloudflare LLM fallback unavailable (missing credentials)")
     cf_model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
     url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/{cf_model}"
     sys_msg = (
         "You are an elite viral YouTube Shorts movie-breakdown writer (like New Rockstars and Easter Eggs Vault). "
-        "Write sharp, conversational, deeply researched storytelling—NEVER generic movie-trailer cliches like "
-        "'the battle rages on', 'hangs in the balance', 'a sinister plot unfolds', or 'remains a mystery'. "
-        "Every single narration line must be 8 to 12 natural spoken words delivering a concrete canon detail, "
-        "character name, or sharp theory twist. Return ONLY a raw valid JSON object with no markdown."
+        "Write sharp, conversational, deeply researched storytelling—NEVER generic movie-trailer cliches. "
+        "Every narration line must be 8 to 11 natural spoken words delivering concrete canon details or sharp twists. "
+        "Return ONLY a raw valid JSON object with no markdown."
     )
     r = requests.post(
         url,
@@ -109,7 +106,7 @@ def _call_cloudflare_70b_json(prompt, temperature=0.70):
                 {"role": "system", "content": sys_msg},
                 {"role": "user", "content": prompt},
             ],
-            "max_tokens": 3800,
+            "max_tokens": 3600,
             "temperature": temperature,
         },
         timeout=(5, 35),
@@ -126,7 +123,6 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
     tried_errors = []
     candidate = None
 
-    # 1. Try Gemini Flash models first (4 models, strict 18s REST timeout each)
     for idx, model_id in enumerate(GEMINI_MODEL_CHAIN):
         try:
             parsed = _call_gemini_rest_json(model_id, prompt, temperature=temperature)
@@ -136,7 +132,7 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
                 return parsed
             print(f"[SCRIPT RETRY] Gemini {model_id} failed gate ({reason}); retrying...", flush=True)
             candidate = parsed
-            fix_prompt = prompt + f"\n\nFIX REQUIRED: Your draft was rejected because: {reason}. Rewrite with rich, concrete canon clues and 8-12 natural words per beat!"
+            fix_prompt = prompt + f"\n\nFIX REQUIRED: Your draft was rejected because: {reason}. Rewrite cleanly within 11-12 beats and 98-120 total words!"
             parsed2 = _call_gemini_rest_json(model_id, fix_prompt, temperature=min(0.85, temperature + 0.1))
             ok2, reason2 = _validate_script_quality(parsed2)
             if ok2:
@@ -150,7 +146,6 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
             if idx < len(GEMINI_MODEL_CHAIN) - 1:
                 time.sleep(1.5)
 
-    # 2. Hardened Cloudflare Llama 3.3 70B fallback + mandatory quality gate
     try:
         parsed = _call_cloudflare_70b_json(prompt, temperature=temperature)
         ok, reason = _validate_script_quality(parsed)
@@ -158,12 +153,10 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
             return parsed
         print(f"[SCRIPT CF RETRY] Llama 70B failed gate ({reason}); rewriting...", flush=True)
         candidate = parsed
-        fix_prompt = prompt + f"\n\nCRITICAL REWRITE REQUIRED: Your draft failed because: {reason}. Delete ALL vague trailer cliches, write 12 beats of 8-12 crisp conversational words each, and pack real specific lore clues!"
+        fix_prompt = prompt + f"\n\nCRITICAL REWRITE REQUIRED: {reason}. Write 11-12 beats (98-120 total words) with concrete canon clues!"
         parsed2 = _call_cloudflare_70b_json(fix_prompt, temperature=0.78)
-        ok2, _ = _validate_script_quality(parsed2)
-        if ok2:
+        if isinstance(parsed2, dict) and parsed2.get("beats"):
             return parsed2
-        return parsed2 if isinstance(parsed2, dict) and parsed2.get("beats") else candidate
     except Exception as cf_err:
         tried_errors.append(str(cf_err))
 
@@ -181,7 +174,7 @@ def generate_validated_script(topic_packet, cfg, past_entries):
     clues_text = "\n\n".join(
         f"- [{c.get('source', 'Source')}] {c.get('title', '')}\n  {c.get('summary', '')}"
         for c in topic_packet.get("live_clues", [])
-    ) or "Use real, verifiable canon movie/series scenes, official trailers, and confirmed cast/release facts."
+    ) or "Use real, verifiable canon movie/series scenes, post-credit scenes, and confirmed cast/release facts."
 
     if mode == "PART1_CLIFFHANGER":
         ending_rule = (
@@ -189,20 +182,20 @@ def generate_validated_script(topic_packet, cfg, past_entries):
             "- Beats 9-10 MUST deliver ONE real, mind-blowing payoff from the decoded clues.\n"
             "- Beat 11 MUST freeze on ONE specific unanswered mystery question.\n"
             "- `cliffhanger_hook` MUST summarize that EXACT Beat 11 question verbatim so Part 2 resolves it.\n"
-            "- Beat 12 (Final CTA) MUST say: \"Hit like, drop your guess below, and subscribe now—Part 2 drops next with the shocking answer!\""
+            "- Beat 12 (Final CTA) MUST say: \"Drop your guess below and subscribe—Part 2 drops next with the answer!\""
         )
     elif mode == "PART2_RESOLUTION":
         ending_rule = (
             f"PART 2 RESOLUTION (Resolves '{topic_packet.get('part1_title')}'):\n"
-            f"- Beat 1 MUST open directly with: \"Remember that wild cliffhanger about {topic_packet.get('cliffhanger_hook')}?\"\n"
+            f"- Beat 1 MUST open directly with: \"Remember that cliffhanger about {topic_packet.get('cliffhanger_hook')}?\"\n"
             f"- Deliver the full payoff using: {topic_packet.get('resolution_notes', '')}\n"
-            "- Final beat MUST say: \"Genius breakdown or total stretch? Comment below, hit like, and subscribe for the next secret!\""
+            "- Final beat MUST say: \"Genius breakdown or total stretch? Comment below and subscribe for the next secret!\""
         )
     else:
         ending_rule = (
             "STANDALONE CURIOSITY ARC:\n"
-            "- Decode 2 real, verifiable canon details from iconic scenes/post-credits moments, then escalate into a mind-blowing theory.\n"
-            "- Final beat MUST say: \"Genius theory or total stretch? Comment your guess, hit like, and subscribe for the next breakdown!\""
+            "- Decode 2 real, verifiable canon details from iconic scenes/post-credit moments, then escalate into a gripping theory.\n"
+            "- Final beat MUST say: \"Genius theory or total stretch? Comment your guess and subscribe for the next breakdown!\""
         )
 
     base_prompt = f"""
@@ -223,18 +216,18 @@ VERIFIED NEWS & RESEARCH:
 ANTI-REPEAT BAN LIST (DO NOT REPEAT THESE PAST SHORTS):
 {avoid_titles}
 
-NARRATION EXCELLENCE RULES (CRITICAL — SOUND LIKE A GRIPPING STORYTELLER, NOT A ROBOTIC TRAILER):
-1. EXACTLY 12 BEATS (Total 110 to 135 spoken words = 40 to 46 seconds).
-   - EVERY beat MUST be **8 to 12 natural conversational words** (NEVER choppy 4-word fragments!).
-   - Beat 1 MUST open with an irresistible curiosity question or paradox (e.g., "Why did Clea drag Doctor Strange into the Dark Dimension so fast?" NOT "Clea warns Doctor Strange of an incursion.").
-   - STRICTLY BANNED EMPTY CLICHES: NEVER use phrases like "hangs in the balance", "remains a mystery", "battle rages on", "sinister plot unfolds", "not what it seems", "remains hidden", or "must find a way to stop it". Every single sentence must name a SPECIFIC character, canon scene, artifact, comic precedent, or logical deduction!
-   - VOICE CONTRAST: Use `speaker: "NARRATOR"` for 10-11 beats and `speaker: "ALT"` for **1 sharp rhetorical question beat** right in the middle (Beat 5 or 6) to spike viewer retention.
-2. HYBRID VISUAL ALLOCATION (OUT OF 12 BEATS):
-   - Tag AT LEAST 5 BEATS as `visual_mode: "ai_scene"` and UP TO 7 BEATS as `visual_mode: "real_scene"` (from ALREADY RELEASED movies/series).
-   - Every beat MUST have a completely distinct visual subject—even the CTA beat should show an epic mysterious character/artifact still related to the topic (NEVER generic audience/crowd faces!).
-   - In `ai_scene_prompt`, NEVER write brand or movie titles (no "Marvel", "Avengers", "DC", "HBO") so the image model never paints logos or text onto the frame—describe the exact armor, cloak, glowing magic, colors, and lighting instead.
-   - For `"real_scene"` beats, set `beat_tmdb_title` to an ALREADY RELEASED movie or TV show (e.g., `"Doctor Strange in the Multiverse of Madness"`, `"Avengers: Endgame"`, `"Loki"`, `"Spider-Man: No Way Home"`, `"Dune: Part Two"`).
-   - `callout_type`: `"red_arrow"` or `"red_circle"` on AT MOST 2 beats with one clear physical object; `"none"` otherwise.
+NARRATION & VISUAL RULES (STRICT):
+1. EXACTLY 11 OR 12 BEATS (Total **98 to 120 words** = 40 to 52 seconds, NEVER over 56 seconds!).
+   - Every beat MUST be **8 to 11 natural conversational words**.
+   - Beat 1 MUST open with an irresistible curiosity question or paradox.
+   - NO hollow clichés ("hangs in the balance", "remains a mystery", "battle rages on", "sinister plot unfolds").
+   - Use `speaker: "NARRATOR"` for most beats and `speaker: "ALT"` for **1 sharp rhetorical question beat** mid-video (Beat 5 or 6).
+2. POPULAR POST-CREDIT & KEY SCENE CLIPS + AI HYBRID:
+   - Whenever a beat references a famous released scene or post-credit scene (e.g., Clea meeting Doctor Strange, Loki holding the Yggdrasil timeline tree, Venom symbiote drop in No Way Home, Beast in The Marvels, Shang-Chi Ten Rings beacon), tag `visual_mode: "real_scene"` and write an exact, popular YouTube search string in `scene_clip_query` (include `"post credit scene"` or `"scene"`).
+   - For ANY unfilmed scene (like Doctor Doom in Doomsday, Battleworld, hypothetical twists, or specific objects), tag `visual_mode: "ai_scene"` — do NOT force unrelated old movie stills like Endgame cast shots onto Doomsday beats!
+   - Tag AT LEAST 5 BEATS as `visual_mode: "ai_scene"` and UP TO 7 BEATS as `visual_mode: "real_scene"`.
+   - For `"real_scene"` beats, set `beat_tmdb_title` to the exact ALREADY RELEASED movie or TV show where that scene happens.
+   - In `ai_scene_prompt`, NEVER write brand or movie titles (no "Marvel", "Avengers", "DC", "HBO") so no logos or text appear on screen.
 3. Output a 3-6 word `music_search_query` matching this franchise's iconic sound.
 4. {ending_rule}
 
@@ -251,15 +244,13 @@ Return STRICT JSON:
   "beats": [
     {{
       "speaker": "NARRATOR | ALT",
-      "narration": "8 to 12 natural, curiosity-driven spoken words with concrete lore",
+      "narration": "8 to 11 natural, curiosity-driven spoken words with concrete lore",
       "visual_mode": "real_scene | ai_scene",
       "beat_tmdb_title": "Already-released movie or TV show title",
       "expected_subject": "3 to 6 word visual subject that must appear on screen",
-      "scene_clip_query": "Exact YouTube scene or official trailer clip query",
+      "scene_clip_query": "Popular YouTube scene or post credit scene search query",
       "ai_scene_prompt": "Unique vivid 35mm cinematic movie still prompt describing exact character/object/lighting—NO movie titles, NO logos, NO text",
-      "callout_type": "none | red_arrow | red_circle",
-      "callout_target": "",
-      "motion": "zoom_in | zoom_out | pan_left | pan_right | shake_hit",
+      "motion": "zoom_in | zoom_out | pan_left | pan_right",
       "pause_after_ms": 55
     }}
   ]

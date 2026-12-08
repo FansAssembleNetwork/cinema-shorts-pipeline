@@ -93,7 +93,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id}", flush=True)
         return jsonify({
-            "status": "success", "version": "v14.1", "elapsed_sec": elapsed,
+            "status": "success", "version": "v15.0", "elapsed_sec": elapsed,
             "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "music_query": music_query,
             "bgm_source": bgm_source, "real_pct": real_pct, "ai_pct": ai_pct,
@@ -112,4 +112,4 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "version": "v14.1"}), 200
+    return jsonify({"status": "ok", "version": "v15.0"}), 200

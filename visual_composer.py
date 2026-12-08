@@ -5,6 +5,8 @@ import json
 import math
 import time
 import base64
+import random
+import urllib.parse
 import threading
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -31,7 +33,6 @@ def _load_font(size):
 
 
 def _gemini_vision_rest(parts, state):
-    """Strict 12s timeout REST call for Gemini Vision with shared 503 circuit breaker."""
     if state["vision_blocked"] or not GEMINI_API_KEY:
         return None
     url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
@@ -43,7 +44,7 @@ def _gemini_vision_rest(parts, state):
                 "contents": [{"parts": parts}],
                 "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
             },
-            timeout=(4, 12),
+            timeout=(4, 14),
         )
         if r.status_code in (429, 500, 503, 504):
             state["vision_blocked"] = True
@@ -76,23 +77,33 @@ def _frame_image_9x16(img_bytes, out_jpg):
     return True
 
 
-def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0):
-    if not (CF_ACCOUNT_ID and CF_API_TOKEN):
-        return False
-    url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+def _build_clean_ai_prompt(prompt_text, beat_idx=0):
     angles = ("dramatic close-up", "cinematic medium shot", "low-angle hero frame", "over-the-shoulder film still")
-    clean_prompt = (
+    return (
         f"{prompt_text}. {angles[beat_idx % len(angles)]}, cinematic 35mm movie still, dramatic rim lighting, "
         f"rich dark shadows, sharp focus on main subject, ultra detailed, photorealistic cinema aesthetic, "
-        f"strictly NO text, NO title letters, NO watermark, NO poster."
-    )[:1800]
+        f"strictly NO text, NO title letters, NO watermark, NO movie poster."
+    )[:1400]
+
+
+def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
+    """Primary free AI generator (4 steps saves ~33% Neurons vs 6 steps so daily 10k cap lasts easily)."""
+    if (state and state.get("cf_blocked")) or not (CF_ACCOUNT_ID and CF_API_TOKEN):
+        return False
+    url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    clean_prompt = _build_clean_ai_prompt(prompt_text, beat_idx)
     try:
         r = requests.post(
             url,
             headers={"Authorization": f"Bearer {CF_API_TOKEN}", "Content-Type": "application/json"},
-            json={"prompt": clean_prompt, "steps": 6},
-            timeout=(5, 18),
+            json={"prompt": clean_prompt, "steps": 4},
+            timeout=(5, 20),
         )
+        if r.status_code == 429:
+            if state is not None:
+                state["cf_blocked"] = True
+            print(f"[CF FLUX QUOTA] HTTP 429; switching remaining AI beats to backup generator.", flush=True)
+            return False
         if r.status_code != 200:
             print(f"[CF FLUX ERR] HTTP {r.status_code}: {r.text[:140]}", flush=True)
             return False
@@ -102,6 +113,31 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0):
     except Exception as e:
         print(f"[CF FLUX EXC] {e}", flush=True)
     return False
+
+
+def _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=0):
+    """Free backup AI image generator if Cloudflare hits its daily 10k Neuron limit — prevents Endgame poster floods."""
+    clean_prompt = _build_clean_ai_prompt(prompt_text, beat_idx)[:500]
+    seed = random.randint(1000, 999999)
+    url = (
+        f"https://image.pollinations.ai/prompt/{urllib.parse.quote(clean_prompt)}"
+        f"?width=768&height=1344&model=flux&nologo=true&seed={seed}"
+    )
+    try:
+        r = requests.get(url, headers=HTTP_HEADERS, timeout=(6, 25))
+        if r.status_code == 200 and len(r.content) > 25000 and r.headers.get("Content-Type", "").startswith("image/"):
+            return _frame_image_9x16(r.content, out_jpg)
+    except Exception as e:
+        print(f"[POLLINATIONS SKIP] {e}", flush=True)
+    return False
+
+
+def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None):
+    if _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=beat_idx, state=state):
+        return "flux_ai"
+    if _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=beat_idx):
+        return "pollinations_ai"
+    return None
 
 
 def _fetch_tmdb_assets_for_entity(entity_title):
@@ -123,7 +159,7 @@ def _fetch_tmdb_assets_for_entity(entity_title):
 
             ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
             if ir.status_code == 200:
-                for b in ir.json().get("backdrops", [])[:24]:
+                for b in ir.json().get("backdrops", [])[:20]:
                     if b.get("iso_639_1") is None and b.get("file_path"):
                         u = f"https://image.tmdb.org/t/p/w1280{b['file_path']}"
                         if u not in seen:
@@ -155,7 +191,7 @@ def _fetch_tmdb_assets_for_entity(entity_title):
     return {"stills": stills[:16], "yt_keys": yt_keys[:2]}
 
 
-def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=6):
+def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=7):
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state["vision_blocked"]:
         return None
@@ -168,7 +204,8 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
     parts.append({
         "text": (
             f"Narration: '{narration}'\nExpected scene: '{expected_subject}'\n"
-            f"Pick the ONE image index that clearly matches the narration (reject cast posters/logos with low score). "
+            f"Pick the ONE image index that is an actual movie/TV scene matching the narration. "
+            f"STRICTLY REJECT promotional cast posters, floating-head ensemble collages, logos, or unrelated characters with score <= 3. "
             f"Return STRICT JSON: {{\"best_index\": 0, \"score\": 1-10}}."
         )
     })
@@ -222,17 +259,16 @@ def _resolve_ytdlp_stream_fast(target, state):
 
 
 def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, narration, dur, out_mp4, work_dir, idx, claim_fn, state):
-    if state["ytdlp_blocked"] or state["vision_blocked"]:
-        return None, None, None
-    target = f"ytsearch1:{scene_query} clip" if scene_query else (f"https://www.youtube.com/watch?v={yt_keys[0]}" if yt_keys else None)
+    if state["ytdlp_blocked"]:
+        return None, None
+    target = f"ytsearch1:{scene_query}" if scene_query else (f"https://www.youtube.com/watch?v={yt_keys[0]}" if yt_keys else None)
     if not target:
-        return None, None, None
+        return None, None
 
     vid_id, stream_url = _resolve_ytdlp_stream_fast(target, state)
     if not stream_url:
-        return None, None, None
+        return None, None
 
-    base_off = (idx % 3) * 10
     cand_frames = []
     for t_i, ts in enumerate((8 + (idx % 3) * 4, 22 + (idx % 3) * 5)):
         mkey = f"yt:{vid_id}:{ts // 15}"
@@ -250,15 +286,19 @@ def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, na
             continue
 
     if not cand_frames:
-        return None, None, None
+        return None, None
 
-    best_idx = _vision_pick_best_image([fp for _, _, fp in cand_frames], expected_subject, narration, state, min_score=6)
-    if best_idx is None:
-        return None, None, None
+    # Use Vision if available; if Vision is 503-down, trust the targeted YouTube scene search at the first valid timestamp
+    if not state["vision_blocked"]:
+        best_idx = _vision_pick_best_image([fp for _, _, fp in cand_frames], expected_subject, narration, state, min_score=6)
+        if best_idx is None:
+            return None, None
+    else:
+        best_idx = 0
 
-    chosen_ts, chosen_key, chosen_jpg = cand_frames[best_idx]
+    chosen_ts, chosen_key, _ = cand_frames[best_idx]
     if not claim_fn(chosen_key, dry_run=False):
-        return None, None, None
+        return None, None
 
     try:
         vf = (
@@ -277,69 +317,18 @@ def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, na
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=16
         )
         if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 35000:
-            ref_jpg = os.path.join(work_dir, f"clip_ref_{idx:02d}.jpg")
-            with open(chosen_jpg, "rb") as f:
-                _frame_image_9x16(f.read(), ref_jpg)
-            return out_mp4, ref_jpg, chosen_key
+            return out_mp4, chosen_key
     except Exception:
         pass
-    return None, None, None
+    return None, None
 
 
-def _verify_and_locate_callout(image_path, target_desc, state):
-    if state["vision_blocked"] or not target_desc or not os.path.exists(image_path):
-        return None
-    with open(image_path, "rb") as f:
-        b64 = base64.b64encode(f.read()).decode("ascii")
-    parts = [
-        {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
-        {"text": f"Inspect this 9:16 image. Is '{target_desc}' clearly visible as a physical visual subject (NOT text)? Return STRICT JSON: {{\"visible\": true/false, \"box\": [ymin, xmin, ymax, xmax]}} (0-1000 ints)."},
-    ]
-    data = _gemini_vision_rest(parts, state)
-    if data and data.get("visible") and isinstance(data.get("box"), list) and len(data["box"]) == 4:
-        ymin, xmin, ymax, xmax = [max(0, min(1000, int(v))) for v in data["box"]]
-        if (ymax - ymin) >= 35 and (xmax - xmin) >= 35 and ymin >= 210 and ymax <= 920:
-            return (ymin, xmin, ymax, xmax)
-    return None
-
-
-def _render_targeted_callout(callout_type, norm_box, out_png):
-    img = Image.new("RGBA", (VIDEO_W, VIDEO_H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    ymin, xmin, ymax, xmax = norm_box
-    x0, y0 = int(xmin / 1000.0 * VIDEO_W), int(ymin / 1000.0 * VIDEO_H)
-    x1, y1 = int(xmax / 1000.0 * VIDEO_W), int(ymax / 1000.0 * VIDEO_H)
-    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-    red, white = (239, 35, 60, 255), (255, 255, 255, 245)
-
-    if callout_type == "red_circle":
-        rad = max(70, min(195, int(max(x1 - x0, y1 - y0) * 0.54)))
-        d.ellipse([cx - rad - 4, cy - rad - 4, cx + rad + 4, cy + rad + 4], outline=white, width=14)
-        d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=red, width=9)
-    elif callout_type == "red_arrow":
-        sx = max(90, cx - 230) if cx > VIDEO_W // 2 else min(VIDEO_W - 90, cx + 230)
-        sy = max(460, cy - 170)
-        tx = cx - 40 if sx < cx else cx + 40
-        ty = cy - 20
-        ang = math.atan2(ty - sy, tx - sx)
-        perp = ang + math.pi / 2.0
-        w_shaft, head_len = 14, 52
-        bx, by = tx - math.cos(ang) * head_len, ty - math.sin(ang) * head_len
-        poly = [
-            (sx + math.cos(perp) * w_shaft, sy + math.sin(perp) * w_shaft),
-            (bx + math.cos(perp) * w_shaft, by + math.sin(perp) * w_shaft),
-            (bx + math.cos(perp) * 34, by + math.sin(perp) * 34),
-            (tx, ty),
-            (bx - math.cos(perp) * 34, by - math.sin(perp) * 34),
-            (bx - math.cos(perp) * w_shaft, by - math.sin(perp) * w_shaft),
-            (sx - math.cos(perp) * w_shaft, sy - math.sin(perp) * w_shaft),
-        ]
-        d.polygon(poly, fill=red, outline=white)
-        d.line(poly + [poly[0]], fill=white, width=5)
-    img.save(out_png)
-
-
-def _resolve_beat_visual(idx, beat, dur, entity_cache, fallback_assets, work_dir, claim_fn, state):
+def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state):
+    """
+    Zero-Poster-Flood Hybrid Resolver:
+    1. For `real_scene` beats: try popular YouTube scene/post-credit clip -> Vision-verified non-poster TMDB still for THAT exact entity.
+    2. Never blindly dump unrelated Endgame posters! If no verified real scene is available, generate exact matching AI scene (Cloudflare FLUX -> Pollinations FLUX backup).
+    """
     vmode = (beat.get("visual_mode") or "ai_scene").lower()
     entity = (beat.get("beat_tmdb_title") or "").strip()
     expected = (beat.get("expected_subject") or beat.get("narration") or "").strip()
@@ -347,11 +336,12 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, fallback_assets, work_dir
     out_jpg = os.path.join(work_dir, f"beat_{idx:02d}.jpg")
 
     if vmode == "real_scene":
-        assets = entity_cache.get(entity) or fallback_assets
+        assets = entity_cache.get(entity) or {"stills": [], "yt_keys": []}
 
-        if idx < 10 and not state["ytdlp_blocked"] and not state["vision_blocked"]:
+        # Tier 1: Real moving YouTube scene / post-credit clip
+        if idx < 10 and not state["ytdlp_blocked"]:
             clip_mp4 = os.path.join(work_dir, f"real_clip_{idx:02d}.mp4")
-            mp4_p, ref_jpg, mkey = _extract_unique_moving_scene_clip(
+            mp4_p, mkey = _extract_unique_moving_scene_clip(
                 beat.get("scene_clip_query") or f"{entity} {expected} scene",
                 assets.get("yt_keys", []),
                 expected,
@@ -364,9 +354,10 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, fallback_assets, work_dir
                 state,
             )
             if mp4_p:
-                return idx, mp4_p, ref_jpg, True, f"real_video:{entity}", mkey
+                return idx, mp4_p, True, f"real_video:{entity}", mkey
 
-        stills = assets.get("stills") or fallback_assets.get("stills", [])
+        # Tier 2: Strictly Vision-verified real scene still from THIS beat's exact entity (never generic fallback!)
+        stills = assets.get("stills", [])
         unused_stills = [u for u in stills if claim_fn(f"tmdb:{os.path.basename(u)}", dry_run=True)]
         if unused_stills and not state["vision_blocked"]:
             cand_items = []
@@ -380,28 +371,20 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, fallback_assets, work_dir
                 except Exception:
                     continue
             if cand_items:
-                best_i = _vision_pick_best_image([cp for _, cp in cand_items], expected, beat.get("narration", ""), state, min_score=6)
+                best_i = _vision_pick_best_image([cp for _, cp in cand_items], expected, beat.get("narration", ""), state, min_score=7)
                 if best_i is not None:
                     chosen_key, chosen_cp = cand_items[best_i]
                     if claim_fn(chosen_key, dry_run=False):
                         os.replace(chosen_cp, out_jpg)
-                        return idx, out_jpg, out_jpg, False, f"real_tmdb_still:{entity}", chosen_key
+                        return idx, out_jpg, False, f"real_tmdb_still:{entity}", chosen_key
 
-        if _generate_flux_cloudflare(ai_prompt, out_jpg, beat_idx=idx):
-            return idx, out_jpg, out_jpg, False, "flux_ai_dynamic", None
+    # Primary AI path (both explicit >=40% AI beats AND dynamic fallback when no matching real scene exists)
+    ai_tag = _generate_ai_scene(ai_prompt, out_jpg, beat_idx=idx, state=state)
+    if ai_tag:
+        tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_dynamic"
+        return idx, out_jpg, False, tag, None
 
-    if _generate_flux_cloudflare(ai_prompt, out_jpg, beat_idx=idx):
-        return idx, out_jpg, out_jpg, False, "flux_ai", None
-
-    pool = (entity_cache.get(entity) or fallback_assets).get("stills", [])
-    for u in pool:
-        mkey = f"tmdb:{os.path.basename(u)}"
-        if claim_fn(mkey, dry_run=False):
-            r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
-            if r.status_code == 200 and _frame_image_9x16(r.content, out_jpg):
-                return idx, out_jpg, out_jpg, False, "real_tmdb_emergency", mkey
-
-    raise RuntimeError(f"Could not resolve visual for beat {idx}")
+    raise RuntimeError(f"Both AI image generators failed on beat {idx}; aborting rather than posting unrelated movie posters.")
 
 
 def _render_caption_png(text_chunk, out_png):
@@ -441,7 +424,7 @@ def _render_caption_png(text_chunk, out_png):
 
 
 def _motion_expr(motion, nf):
-    """2x supersampled Ken Burns motion (2160x3840 -> 1080x1920) to eliminate zoompan micro-vibration."""
+    """Smooth 2x supersampled Ken Burns motion (2160x3840 -> 1080x1920)."""
     m = (motion or "zoom_in").lower()
     pre = "scale=2160:3840:flags=bilinear"
     denom = max(1, nf - 1)
@@ -467,22 +450,16 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
                 ai_indices.append(i)
 
     unique_entities = list({(b.get("beat_tmdb_title") or "").strip() for b in beats if (b.get("beat_tmdb_title") or "").strip()})
-    fallback_title = script.get("tmdb_search_title") or script.get("franchise", "").split("(")[0].strip()
-    if fallback_title and fallback_title not in unique_entities:
-        unique_entities.append(fallback_title)
-
     entity_cache = {}
     with ThreadPoolExecutor(max_workers=6) as ex:
         futs = {ex.submit(_fetch_tmdb_assets_for_entity, ent): ent for ent in unique_entities}
         for f in as_completed(futs):
             entity_cache[futs[f]] = f.result()
 
-    fallback_assets = entity_cache.get(fallback_title, {"stills": [], "yt_keys": []})
-
     media_lock = threading.Lock()
     used_media = set(past_media_keys or [])
     newly_used_media = []
-    state = {"ytdlp_blocked": False, "vision_blocked": False}
+    state = {"ytdlp_blocked": False, "vision_blocked": False, "cf_blocked": False}
 
     def claim_media(key, dry_run=False):
         if not key:
@@ -498,23 +475,22 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     resolved = [None] * len(beats)
     with ThreadPoolExecutor(max_workers=6) as ex:
         futs = [
-            ex.submit(_resolve_beat_visual, idx, b, dur, entity_cache, fallback_assets, work_dir, claim_media, state)
+            ex.submit(_resolve_beat_visual, idx, b, dur, entity_cache, work_dir, claim_media, state)
             for idx, (b, dur) in enumerate(zip(beats, beat_durs))
         ]
         for f in as_completed(futs):
-            idx, media_path, ref_jpg, is_video, src_tag, _ = f.result()
-            resolved[idx] = (media_path, ref_jpg, is_video, src_tag)
+            idx, media_path, is_video, src_tag, _ = f.result()
+            resolved[idx] = (media_path, is_video, src_tag)
 
     t_fetch = time.time() - t0
-    visual_report = [r[3] for r in resolved]
+    visual_report = [r[2] for r in resolved]
     real_count = sum(1 for tag in visual_report if tag.startswith("real_"))
     real_pct = round(100 * real_count / max(1, len(visual_report)))
     ai_pct = 100 - real_pct
     print(f"[TIMING] visuals_fetched={t_fetch:.1f}s | real={real_pct}% ai={ai_pct}% -> {visual_report}", flush=True)
 
-    callouts_used = 0
     seg_paths = []
-    for idx, (b, dur, (media_path, ref_jpg, is_video, _)) in enumerate(zip(beats, beat_durs, resolved)):
+    for idx, (b, dur, (media_path, is_video, _)) in enumerate(zip(beats, beat_durs, resolved)):
         seg_mp4 = os.path.join(work_dir, f"seg_{idx:02d}.mp4")
         words = b["narration"].strip().split()
         chunks = [" ".join(words)] if len(words) <= 5 else [" ".join(words[:(len(words)+1)//2]), " ".join(words[(len(words)+1)//2:])]
@@ -529,31 +505,19 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
         else:
             fc = [f"[0:v]{_motion_expr(b.get('motion'), nf)},format=rgba[base]"]
 
-        curr, next_i = "base", 2
         if len(chunks) == 2:
             cap2 = os.path.join(work_dir, f"c_{idx}_2.png")
             _render_caption_png(chunks[1], cap2)
             inputs.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", cap2])
             ht = dur * 0.48
-            fc.append(f"[{curr}][1:v]overlay=0:0:enable='lt(t,{ht:.3f})'[c1]")
+            fc.append(f"[base][1:v]overlay=0:0:enable='lt(t,{ht:.3f})'[c1]")
             fc.append(f"[c1][2:v]overlay=0:0:enable='gte(t,{ht:.3f})'[c2]")
-            curr, next_i = "c2", 3
+            curr = "c2"
         else:
-            fc.append(f"[{curr}][1:v]overlay=0:0[c1]")
+            fc.append(f"[base][1:v]overlay=0:0[c1]")
             curr = "c1"
 
-        co_type = (b.get("callout_type") or "none").lower()
-        co_target = (b.get("callout_target") or "").strip()
-        if (not is_video) and co_type in ("red_arrow", "red_circle") and co_target and ref_jpg and callouts_used < 2:
-            box = _verify_and_locate_callout(ref_jpg, co_target, state)
-            if box:
-                co_png = os.path.join(work_dir, f"co_{idx}.png")
-                _render_targeted_callout(co_type, box, co_png)
-                inputs.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", co_png])
-                fc.append(f"[{curr}][{next_i}:v]overlay=0:0:enable='gte(t,0.22)'[co]")
-                curr = "co"
-                callouts_used += 1
-
+        # Zero arrows or circles drawn
         fc.append(f"[{curr}]format=yuv420p[vout]")
         subprocess.run([
             "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", "[vout]",
