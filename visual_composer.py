@@ -196,12 +196,12 @@ def _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=0, state=None):
 
 
 def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None):
+    if state is not None and state.get("ai_budget_left", 0) <= 0:
+        return None
     if _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=beat_idx, state=state):
+        if state is not None:
+            state["ai_budget_left"] = max(0, state.get("ai_budget_left", 0) - 1)
         return "flux_ai"
-    if _generate_flux_huggingface(prompt_text, out_jpg, beat_idx=beat_idx, state=state):
-        return "hf_flux_ai"
-    if _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=beat_idx, state=state):
-        return "pollinations_ai"
     return None
 
 
@@ -419,7 +419,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
 
         stills = assets.get("stills", [])
         unused_stills = [u for u in stills if claim_fn(f"tmdb:{os.path.basename(u)}", dry_run=True)]
-        if unused_stills and not state["vision_blocked"]:
+        if unused_stills:
             cand_items = []
             for c_i, u in enumerate(unused_stills[:3]):
                 try:
@@ -431,7 +431,12 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 except Exception:
                     continue
             if cand_items:
-                best_i = _vision_pick_best_image([cp for _, cp in cand_items], expected, beat.get("narration", ""), state, min_score=7)
+                best_i = None
+                if not state["vision_blocked"]:
+                    best_i = _vision_pick_best_image([cp for _, cp in cand_items], expected, beat.get("narration", ""), state, min_score=6)
+                # If Vision had a 503 spike, use the beat's own exact movie/TV scene still (never generic Endgame)
+                if best_i is None and state["vision_blocked"]:
+                    best_i = 0
                 if best_i is not None:
                     chosen_key, chosen_cp = cand_items[best_i]
                     if claim_fn(chosen_key, dry_run=False):
@@ -443,7 +448,20 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_dynamic"
         return idx, out_jpg, False, tag, None
 
-    raise RuntimeError(f"All AI image generators failed on beat {idx}; aborting rather than posting unrelated movie posters.")
+    # Last zero-cost fallback: entity-matched TMDB still if AI cap reached on this Short
+    assets = entity_cache.get(entity) or {"stills": []}
+    for u in assets.get("stills", []):
+        k = f"tmdb:{os.path.basename(u)}"
+        if claim_fn(k, dry_run=True):
+            try:
+                r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
+                if r.status_code == 200 and len(r.content) > 15000 and _frame_image_9x16(r.content, out_jpg):
+                    claim_fn(k, dry_run=False)
+                    return idx, out_jpg, False, f"real_tmdb_budget_cap:{entity}", k
+            except Exception:
+                continue
+
+    raise RuntimeError(f"Cloudflare FLUX blocked/exhausted and no entity TMDB still available on beat {idx}.")
 
 
 def _render_caption_png(text_chunk, out_png):
@@ -500,7 +518,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     t0 = time.time()
     beats = script.get("beats", [])
 
-    min_ai = max(1, math.ceil(len(beats) * 0.40))
+    min_ai = min(5, max(1, math.ceil(len(beats) * 0.40)))
     ai_indices = [i for i, b in enumerate(beats) if (b.get("visual_mode") or "").lower() == "ai_scene"]
     if len(ai_indices) < min_ai:
         for i in reversed(range(len(beats))):
@@ -518,7 +536,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     media_lock = threading.Lock()
     used_media = set(past_media_keys or [])
     newly_used_media = []
-    state = {"ytdlp_blocked": False, "vision_blocked": False, "cf_blocked": False, "hf_blocked": False, "pollinations_blocked": False}
+    state = {"ytdlp_blocked": False, "vision_blocked": False, "cf_blocked": False, "ai_budget_left": 5}
 
     def claim_media(key, dry_run=False):
         if not key:
