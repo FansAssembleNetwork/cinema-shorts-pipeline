@@ -154,7 +154,7 @@ def _generate_flux_huggingface(prompt_text, out_jpg, beat_idx=0, state=None):
 
 
 def _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=0, state=None):
-    """Tier 3: Strictly serialized Pollinations fallback (1 request at a time + 16s IP cooldown to avoid 402 queue lockouts)."""
+    """Tier 3: Fail-fast Pollinations fallback (opens circuit immediately on 402 so Cloud Run never stalls)."""
     global _POLLINATIONS_NEXT_TS
     if state and state.get("pollinations_blocked"):
         return False
@@ -163,27 +163,34 @@ def _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=0, state=None):
     if POLLINATIONS_API_KEY:
         headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY}"
 
-    for attempt in range(3):
+    for attempt in range(2):
+        if state and state.get("pollinations_blocked"):
+            return False
         seed = random.randint(1000, 999999)
         url = (
             f"https://image.pollinations.ai/prompt/{urllib.parse.quote(clean_prompt)}"
             f"?width=768&height=1344&model=sana&nologo=true&seed={seed}"
         )
         with _POLLINATIONS_LOCK:
+            if state and state.get("pollinations_blocked"):
+                return False
             now = time.time()
-            if not POLLINATIONS_API_KEY and now < _POLLINATIONS_NEXT_TS:
-                time.sleep(_POLLINATIONS_NEXT_TS - now)
+            if now < _POLLINATIONS_NEXT_TS:
+                time.sleep(min(6.0, _POLLINATIONS_NEXT_TS - now))
             try:
-                r = requests.get(url, headers=headers, timeout=(8, 40))
+                r = requests.get(url, headers=headers, timeout=(6, 25))
                 if r.status_code == 200 and len(r.content) > 15000 and r.headers.get("Content-Type", "").startswith("image/"):
-                    _POLLINATIONS_NEXT_TS = time.time() + (1.0 if POLLINATIONS_API_KEY else 16.0)
+                    _POLLINATIONS_NEXT_TS = time.time() + (1.0 if POLLINATIONS_API_KEY else 5.0)
                     return _frame_image_9x16(r.content, out_jpg)
-                retry_after = float(r.headers.get("Retry-After") or 0)
-                cooldown = max(retry_after, 18.0 * (attempt + 1))
-                _POLLINATIONS_NEXT_TS = time.time() + cooldown
-                print(f"[POLLINATIONS RETRY {attempt+1}] beat={beat_idx} status={r.status_code} cooldown={cooldown:.0f}s", flush=True)
+                if r.status_code in (401, 402, 403):
+                    if state is not None:
+                        state["pollinations_blocked"] = True
+                    print(f"[POLLINATIONS CIRCUIT OPEN] beat={beat_idx} HTTP {r.status_code}; datacenter IP blocked.", flush=True)
+                    return False
+                _POLLINATIONS_NEXT_TS = time.time() + 4.0
+                print(f"[POLLINATIONS RETRY {attempt+1}] beat={beat_idx} status={r.status_code}", flush=True)
             except Exception as e:
-                _POLLINATIONS_NEXT_TS = time.time() + 16.0
+                _POLLINATIONS_NEXT_TS = time.time() + 4.0
                 print(f"[POLLINATIONS RETRY {attempt+1}] beat={beat_idx} err={str(e)[:120]}", flush=True)
     return False
 
