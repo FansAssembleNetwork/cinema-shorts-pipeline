@@ -92,26 +92,39 @@ def _call_gemini_rest_json(model_id, prompt, temperature=0.68):
 def _call_groq_70b_json(prompt, temperature=0.70):
     if not GROQ_API_KEY:
         raise RuntimeError("Groq fallback unavailable (GROQ_API_KEY not set)")
-    r = requests.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
-        json={
-            "model": "llama-3.3-70b-versatile",
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. Return ONLY valid JSON."},
-                {"role": "user", "content": prompt},
-            ],
-            "temperature": temperature,
-            "max_tokens": 3600,
-        },
-        timeout=(5, 25),
-    )
-    if r.status_code != 200:
-        raise RuntimeError(f"Groq HTTP {r.status_code}: {r.text[:140]}")
-    text = r.json()["choices"][0]["message"]["content"]
-    print("[SCRIPT FALLBACK] Generated via Groq llama-3.3-70b-versatile", flush=True)
-    return _parse_json_safe(text)
+    last_err = None
+    for g_model in ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
+        try:
+            payload = {
+                "model": g_model,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. Return ONLY valid JSON."},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": temperature,
+                "max_tokens": 4096,
+            }
+            if g_model.startswith("openai/gpt-oss"):
+                payload["reasoning_effort"] = "low"
+            r = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=(5, 30),
+            )
+            if r.status_code != 200:
+                last_err = f"Groq {g_model} HTTP {r.status_code}: {r.text[:140]}"
+                continue
+            text = r.json()["choices"][0]["message"]["content"]
+            parsed = _parse_json_safe(text)
+            if isinstance(parsed, dict) and parsed.get("beats"):
+                print(f"[SCRIPT FALLBACK] Generated via Groq {g_model}", flush=True)
+                return parsed
+            last_err = f"Groq {g_model}: missing beats"
+        except Exception as e:
+            last_err = f"Groq {g_model}: {str(e)[:140]}"
+    raise RuntimeError(last_err or "Groq failed")
 
 def _call_cloudflare_70b_json(prompt, temperature=0.70):
     if not (CF_ACCOUNT_ID and CF_API_TOKEN):
