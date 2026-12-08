@@ -8,6 +8,7 @@ from topic_selector import is_duplicate_topic
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 CF_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CF_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 
 GEMINI_MODEL_CHAIN = (
     "gemini-3.8-flash",
@@ -87,6 +88,31 @@ def _call_gemini_rest_json(model_id, prompt, temperature=0.68):
     return _parse_json_safe(text)
 
 
+
+def _call_groq_70b_json(prompt, temperature=0.70):
+    if not GROQ_API_KEY:
+        raise RuntimeError("Groq fallback unavailable (GROQ_API_KEY not set)")
+    r = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
+        json={
+            "model": "llama-3.3-70b-versatile",
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. Return ONLY valid JSON."},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": temperature,
+            "max_tokens": 3600,
+        },
+        timeout=(5, 25),
+    )
+    if r.status_code != 200:
+        raise RuntimeError(f"Groq HTTP {r.status_code}: {r.text[:140]}")
+    text = r.json()["choices"][0]["message"]["content"]
+    print("[SCRIPT FALLBACK] Generated via Groq llama-3.3-70b-versatile", flush=True)
+    return _parse_json_safe(text)
+
 def _call_cloudflare_70b_json(prompt, temperature=0.70):
     if not (CF_ACCOUNT_ID and CF_API_TOKEN):
         raise RuntimeError("Cloudflare LLM fallback unavailable (missing credentials)")
@@ -145,6 +171,18 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
             tried_errors.append(err_msg)
             if idx < len(GEMINI_MODEL_CHAIN) - 1:
                 time.sleep(1.5)
+
+    if GROQ_API_KEY:
+        try:
+            parsed = _call_groq_70b_json(prompt, temperature=temperature)
+            ok, reason = _validate_script_quality(parsed)
+            if ok:
+                return parsed
+            parsed2 = _call_groq_70b_json(prompt + f'\n\nFIX: {reason}', temperature=0.78)
+            if isinstance(parsed2, dict) and parsed2.get('beats'):
+                return parsed2
+        except Exception as g_err:
+            tried_errors.append(str(g_err))
 
     try:
         parsed = _call_cloudflare_70b_json(prompt, temperature=temperature)
