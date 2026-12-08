@@ -115,20 +115,27 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
     return False
 
 
+POLLINATIONS_SEM = threading.Semaphore(2)
+
+
 def _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=0):
-    """Free backup AI image generator if Cloudflare hits its daily 10k Neuron limit — prevents Endgame poster floods."""
-    clean_prompt = _build_clean_ai_prompt(prompt_text, beat_idx)[:500]
-    seed = random.randint(1000, 999999)
-    url = (
-        f"https://image.pollinations.ai/prompt/{urllib.parse.quote(clean_prompt)}"
-        f"?width=768&height=1344&model=flux&nologo=true&seed={seed}"
-    )
-    try:
-        r = requests.get(url, headers=HTTP_HEADERS, timeout=(6, 25))
-        if r.status_code == 200 and len(r.content) > 25000 and r.headers.get("Content-Type", "").startswith("image/"):
-            return _frame_image_9x16(r.content, out_jpg)
-    except Exception as e:
-        print(f"[POLLINATIONS SKIP] {e}", flush=True)
+    """Throttled backup AI image generator with retry + turbo fallback to avoid 429/timeout under parallel load."""
+    clean_prompt = _build_clean_ai_prompt(prompt_text, beat_idx)[:420]
+    for attempt, model_name in enumerate(("flux", "flux", "turbo")):
+        seed = random.randint(1000, 999999)
+        url = (
+            f"https://image.pollinations.ai/prompt/{urllib.parse.quote(clean_prompt)}"
+            f"?width=768&height=1344&model={model_name}&nologo=true&seed={seed}"
+        )
+        try:
+            with POLLINATIONS_SEM:
+                r = requests.get(url, headers=HTTP_HEADERS, timeout=(8, 40))
+            if r.status_code == 200 and len(r.content) > 20000 and r.headers.get("Content-Type", "").startswith("image/"):
+                return _frame_image_9x16(r.content, out_jpg)
+            print(f"[POLLINATIONS RETRY {attempt+1}] beat={beat_idx} model={model_name} status={r.status_code}", flush=True)
+        except Exception as e:
+            print(f"[POLLINATIONS RETRY {attempt+1}] beat={beat_idx} err={str(e)[:120]}", flush=True)
+        time.sleep(2.5 * (attempt + 1))
     return False
 
 
