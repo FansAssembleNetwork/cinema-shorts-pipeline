@@ -275,10 +275,13 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
         )
     })
     data = _gemini_vision_rest(parts, state)
-    if not data:
+    if not isinstance(data, dict):
         return None
-    bi = int(data.get("best_index", -1))
-    sc = int(data.get("score", 0))
+    try:
+        bi = int(data["best_index"]) if data.get("best_index") is not None else -1
+        sc = int(data["score"]) if data.get("score") is not None else 0
+    except (TypeError, ValueError, KeyError):
+        return None
     if sc >= min_score and any(idx == bi for idx, _ in valid):
         return bi
     return None
