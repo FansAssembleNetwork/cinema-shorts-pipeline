@@ -86,37 +86,56 @@ def _build_clean_ai_prompt(prompt_text, beat_idx=0):
     angles = ("dramatic close-up", "cinematic medium shot", "low-angle hero frame", "over-the-shoulder film still")
     return (
         f"{prompt_text}. {angles[beat_idx % len(angles)]}, cinematic 35mm film still, dramatic rim lighting, "
-        f"rich dark shadows, sharp focus on main subject, anatomically accurate, photorealistic cinema aesthetic, "
+        f"rich dark shadows, sharp focus on main subject, photorealistic cinema aesthetic, "
         f"strictly NO text, NO letters, NO carved runes, NO symbols, NO numbers, NO signs, NO watermark, NO movie poster."
     )[:1400]
 
 
+_NSFW_SOFTEN_RE = re.compile(
+    r"\b(blood|bloody|gore|flesh|corpse|dead|death|kill|killing|murder|skin|bare|naked|nude|body|bodies|wound|scar|scars|torn|rip|ripping|demon|hell|weapon|gun|knife|stab|torture|violence|violent|sexy|cleavage|tight|anatomical|anatomically)\b",
+    flags=re.IGNORECASE,
+)
+
+
 def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
-    """Tier 1: Cloudflare Workers AI FLUX.1 Schnell (4 steps ~= 58 Neurons/image)."""
+    """Tier 1: Cloudflare Workers AI FLUX.1 Schnell (4 steps ~= 172.8 Neurons/image) with 8007 NSFW safe retry."""
     if (state and state.get("cf_blocked")) or not (CF_ACCOUNT_ID and CF_API_TOKEN):
         return False
     url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
-    clean_prompt = _build_clean_ai_prompt(prompt_text, beat_idx)
-    try:
-        r = requests.post(
-            url,
-            headers={"Authorization": f"Bearer {CF_API_TOKEN}", "Content-Type": "application/json"},
-            json={"prompt": clean_prompt, "steps": 4},
-            timeout=(5, 20),
-        )
-        if r.status_code == 429:
-            if state is not None:
-                state["cf_blocked"] = True
-            print("[CF FLUX QUOTA] HTTP 429; switching remaining AI beats to backup generator.", flush=True)
+    sanitized = _NSFW_SOFTEN_RE.sub("shadowy", prompt_text or "")
+    prompts_to_try = [
+        _build_clean_ai_prompt(sanitized, beat_idx),
+        (
+            "Dramatic PG-13 sci-fi fantasy movie still, heroic silhouetted figure in futuristic armor standing "
+            "before a glowing cosmic portal and swirling energy clouds, cinematic 35mm lighting, moody shadows, "
+            "strictly NO text, NO letters, NO watermark."
+        ),
+    ]
+    for attempt, p_txt in enumerate(prompts_to_try):
+        try:
+            r = requests.post(
+                url,
+                headers={"Authorization": f"Bearer {CF_API_TOKEN}", "Content-Type": "application/json"},
+                json={"prompt": p_txt, "steps": 4},
+                timeout=(5, 20),
+            )
+            if r.status_code == 429:
+                if state is not None:
+                    state["cf_blocked"] = True
+                print("[CF FLUX QUOTA] HTTP 429; switching remaining AI beats to fallback.", flush=True)
+                return False
+            if r.status_code == 400 and ("8007" in r.text or "NSFW" in r.text) and attempt == 0:
+                print(f"[CF FLUX NSFW RETRY] beat={beat_idx} triggered code 8007; retrying with safe cinematic prompt.", flush=True)
+                continue
+            if r.status_code != 200:
+                print(f"[CF FLUX ERR] beat={beat_idx} HTTP {r.status_code}: {r.text[:140]}", flush=True)
+                return False
+            b64_img = (r.json().get("result") or {}).get("image")
+            if b64_img:
+                return _frame_image_9x16(base64.b64decode(b64_img), out_jpg)
+        except Exception as e:
+            print(f"[CF FLUX EXC] beat={beat_idx} {e}", flush=True)
             return False
-        if r.status_code != 200:
-            print(f"[CF FLUX ERR] HTTP {r.status_code}: {r.text[:140]}", flush=True)
-            return False
-        b64_img = (r.json().get("result") or {}).get("image")
-        if b64_img:
-            return _frame_image_9x16(base64.b64decode(b64_img), out_jpg)
-    except Exception as e:
-        print(f"[CF FLUX EXC] {e}", flush=True)
     return False
 
 
@@ -415,6 +434,8 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
 
     if vmode == "real_scene":
         assets = entity_cache.get(entity) or {"stills": [], "yt_keys": []}
+        if not assets.get("stills") and state.get("fallback_entity"):
+            assets = entity_cache.get(state["fallback_entity"]) or assets
 
         if idx < 10 and not state["ytdlp_blocked"]:
             clip_mp4 = os.path.join(work_dir, f"real_clip_{idx:02d}.mp4")
@@ -465,20 +486,38 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_dynamic"
         return idx, out_jpg, False, tag, None
 
-    # Last zero-cost fallback: entity-matched TMDB still if AI cap reached on this Short
-    assets = entity_cache.get(entity) or {"stills": []}
-    for u in assets.get("stills", []):
-        k = f"tmdb:{os.path.basename(u)}"
-        if claim_fn(k, dry_run=True):
+    # Last zero-cost fallback: try unused TMDB stills from beat entity -> Short's released fallback -> other entities in this Short
+    cand_entities = []
+    for ent_name in [entity, state.get("fallback_entity", ""), *list(entity_cache.keys())]:
+        if ent_name and ent_name not in cand_entities:
+            cand_entities.append(ent_name)
+
+    for ent_name in cand_entities:
+        for u in (entity_cache.get(ent_name) or {}).get("stills", []):
+            k = f"tmdb:{os.path.basename(u)}"
+            if claim_fn(k, dry_run=True):
+                try:
+                    r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
+                    if r.status_code == 200 and len(r.content) > 15000 and claim_fn(k, dry_run=False):
+                        if _frame_image_9x16(r.content, out_jpg):
+                            return idx, out_jpg, False, f"real_tmdb_budget_cap:{ent_name}", k
+                except Exception:
+                    continue
+
+    # Absolute safety net: reuse a released still from this Short's franchise rather than failing the upload
+    for ent_name in cand_entities:
+        for u in (entity_cache.get(ent_name) or {}).get("stills", [])[:2]:
             try:
                 r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
-                if r.status_code == 200 and len(r.content) > 15000 and claim_fn(k, dry_run=False):
-                    if _frame_image_9x16(r.content, out_jpg):
-                        return idx, out_jpg, False, f"real_tmdb_budget_cap:{entity}", k
+                if r.status_code == 200 and len(r.content) > 15000 and _frame_image_9x16(r.content, out_jpg):
+                    return idx, out_jpg, False, f"real_tmdb_reuse:{ent_name}", None
             except Exception:
                 continue
 
-    raise RuntimeError(f"Cloudflare FLUX blocked/exhausted and no entity TMDB still available on beat {idx}.")
+    raise RuntimeError(
+        f"No visual available on beat {idx} (entity={entity!r}, cf_blocked={state.get('cf_blocked')}, "
+        f"hook_ai_left={state.get('hook_ai_left')}, body_ai_left={state.get('body_ai_left')}, loaded_entities={list(entity_cache.keys())})."
+    )
 
 
 def _render_caption_png(text_chunk, out_png):
@@ -543,7 +582,11 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
                 beats[i]["visual_mode"] = "ai_scene"
                 ai_indices.append(i)
 
-    unique_entities = list({(b.get("beat_tmdb_title") or "").strip() for b in beats if (b.get("beat_tmdb_title") or "").strip()})
+    fallback_entity = (script.get("tmdb_search_title") or "").strip()
+    ent_set = {(b.get("beat_tmdb_title") or "").strip() for b in beats if (b.get("beat_tmdb_title") or "").strip()}
+    if fallback_entity:
+        ent_set.add(fallback_entity)
+    unique_entities = list(ent_set)
     entity_cache = {}
     with ThreadPoolExecutor(max_workers=6) as ex:
         futs = {ex.submit(_fetch_tmdb_assets_for_entity, ent): ent for ent in unique_entities}
@@ -553,7 +596,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     media_lock = threading.Lock()
     used_media = set(past_media_keys or [])
     newly_used_media = []
-    state = {"ytdlp_blocked": False, "vision_blocked": False, "cf_blocked": False, "hook_ai_left": 1, "body_ai_left": 4, "budget_lock": threading.Lock()}
+    state = {"ytdlp_blocked": False, "vision_blocked": False, "cf_blocked": False, "hook_ai_left": 1, "body_ai_left": 4, "budget_lock": threading.Lock(), "fallback_entity": fallback_entity}
 
     def claim_media(key, dry_run=False):
         if not key:
