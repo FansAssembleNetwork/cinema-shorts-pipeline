@@ -85,9 +85,9 @@ def _frame_image_9x16(img_bytes, out_jpg):
 def _build_clean_ai_prompt(prompt_text, beat_idx=0):
     angles = ("dramatic close-up", "cinematic medium shot", "low-angle hero frame", "over-the-shoulder film still")
     return (
-        f"{prompt_text}. {angles[beat_idx % len(angles)]}, cinematic 35mm movie still, dramatic rim lighting, "
-        f"rich dark shadows, sharp focus on main subject, ultra detailed, photorealistic cinema aesthetic, "
-        f"strictly NO text, NO title letters, NO watermark, NO movie poster."
+        f"{prompt_text}. {angles[beat_idx % len(angles)]}, cinematic 35mm film still, dramatic rim lighting, "
+        f"rich dark shadows, sharp focus on main subject, anatomically accurate, photorealistic cinema aesthetic, "
+        f"strictly NO text, NO letters, NO carved runes, NO symbols, NO numbers, NO signs, NO watermark, NO movie poster."
     )[:1400]
 
 
@@ -196,12 +196,22 @@ def _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=0, state=None):
 
 
 def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None):
-    if state is not None and state.get("ai_budget_left", 0) <= 0:
-        return None
+    bucket = None
+    if state is not None:
+        with state["budget_lock"]:
+            if beat_idx == 0 and state.get("hook_ai_left", 0) > 0:
+                state["hook_ai_left"] -= 1
+                bucket = "hook_ai_left"
+            elif state.get("body_ai_left", 0) > 0:
+                state["body_ai_left"] -= 1
+                bucket = "body_ai_left"
+            else:
+                return None
     if _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=beat_idx, state=state):
-        if state is not None:
-            state["ai_budget_left"] = max(0, state.get("ai_budget_left", 0) - 1)
         return "flux_ai"
+    if state is not None and bucket:
+        with state["budget_lock"]:
+            state[bucket] += 1
     return None
 
 
@@ -224,12 +234,18 @@ def _fetch_tmdb_assets_for_entity(entity_title):
 
             ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
             if ir.status_code == 200:
-                for b in ir.json().get("backdrops", [])[:20]:
-                    if b.get("iso_639_1") is None and b.get("file_path"):
-                        u = f"https://image.tmdb.org/t/p/w1280{b['file_path']}"
-                        if u not in seen:
-                            seen.add(u)
-                            stills.append(u)
+                clean_bds = [
+                    b for b in ir.json().get("backdrops", [])[:25]
+                    if b.get("iso_639_1") is None and b.get("file_path") and float(b.get("aspect_ratio") or 1.77) >= 1.65
+                ]
+                # Skip top 2 highest-voted backdrops when enough exist (usually theatrical ensemble posters)
+                if len(clean_bds) > 5:
+                    clean_bds = clean_bds[2:]
+                for b in clean_bds[:16]:
+                    u = f"https://image.tmdb.org/t/p/w1280{b['file_path']}"
+                    if u not in seen:
+                        seen.add(u)
+                        stills.append(u)
 
             if mtype == "tv":
                 for season_num in (2, 1):
@@ -419,7 +435,8 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
 
         stills = assets.get("stills", [])
         unused_stills = [u for u in stills if claim_fn(f"tmdb:{os.path.basename(u)}", dry_run=True)]
-        if unused_stills:
+        # Beat 0 (0-3s hook): never allow static TMDB backdrops when FLUX AI is available
+        if unused_stills and (idx > 0 or state.get("cf_blocked")):
             cand_items = []
             for c_i, u in enumerate(unused_stills[:3]):
                 try:
@@ -455,9 +472,9 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         if claim_fn(k, dry_run=True):
             try:
                 r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
-                if r.status_code == 200 and len(r.content) > 15000 and _frame_image_9x16(r.content, out_jpg):
-                    claim_fn(k, dry_run=False)
-                    return idx, out_jpg, False, f"real_tmdb_budget_cap:{entity}", k
+                if r.status_code == 200 and len(r.content) > 15000 and claim_fn(k, dry_run=False):
+                    if _frame_image_9x16(r.content, out_jpg):
+                        return idx, out_jpg, False, f"real_tmdb_budget_cap:{entity}", k
             except Exception:
                 continue
 
@@ -536,7 +553,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     media_lock = threading.Lock()
     used_media = set(past_media_keys or [])
     newly_used_media = []
-    state = {"ytdlp_blocked": False, "vision_blocked": False, "cf_blocked": False, "ai_budget_left": 5}
+    state = {"ytdlp_blocked": False, "vision_blocked": False, "cf_blocked": False, "hook_ai_left": 1, "body_ai_left": 4, "budget_lock": threading.Lock()}
 
     def claim_media(key, dry_run=False):
         if not key:

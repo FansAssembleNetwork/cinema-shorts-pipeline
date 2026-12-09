@@ -21,7 +21,7 @@ def admin_update_config():
     try:
         sheets_svc = get_sheets_service()
         update_enhanced_config(sheets_svc)
-        return jsonify({"status": "ok", "message": "Config updated (65% Marvel + automated MUSIC_MODE)"}), 200
+        return jsonify({"status": "ok", "message": "Config updated (50% Marvel (6:16 PM Earth-616 slot only) + automated MUSIC_MODE)"}), 200
     except Exception as e:
         return jsonify({"status": "error", "error": str(e)}), 500
 
@@ -93,7 +93,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id}", flush=True)
         return jsonify({
-            "status": "success", "version": "v15.7", "elapsed_sec": elapsed,
+            "status": "success", "version": "v15.8", "elapsed_sec": elapsed,
             "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "music_query": music_query,
             "bgm_source": bgm_source, "real_pct": real_pct, "ai_pct": ai_pct,
@@ -112,4 +112,4 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "version": "v15.7"}), 200
+    return jsonify({"status": "ok", "version": "v15.8"}), 200

@@ -233,7 +233,7 @@ def generate_validated_script(topic_packet, cfg, past_entries):
             "- Beats 9-10 MUST deliver ONE real, mind-blowing payoff from the decoded clues.\n"
             "- Beat 11 MUST freeze on ONE specific unanswered mystery question.\n"
             "- `cliffhanger_hook` MUST summarize that EXACT Beat 11 question verbatim so Part 2 resolves it.\n"
-            "- Beat 12 (Final CTA) MUST say: \"Drop your guess below and subscribe—Part 2 drops next with the answer!\""
+            "- Beat 12 (Final CTA) MUST say: \"Drop your guess below and subscribe—Part 2 drops next at 6:16!\""
         )
     elif mode == "PART2_RESOLUTION":
         ending_rule = (
@@ -269,18 +269,22 @@ ANTI-REPEAT BAN LIST (DO NOT REPEAT THESE PAST SHORTS):
 
 NARRATION & VISUAL RULES (STRICT):
 1. EXACTLY 11 OR 12 BEATS (Total **98 to 120 words** = 40 to 52 seconds, NEVER over 56 seconds!).
-   - Every beat MUST be **8 to 11 natural conversational words**.
+   - Every beat MUST be **8 to 11 natural, grammatically complete spoken English words** (NEVER drop articles like "a", "an", or "the").
    - Beat 1 MUST open with an irresistible curiosity question or paradox.
-   - NO hollow clichés ("hangs in the balance", "remains a mystery", "battle rages on", "sinister plot unfolds").
+   - NO hollow cliches ("hangs in the balance", "remains a mystery", "battle rages on", "sinister plot unfolds").
    - Use `speaker: "NARRATOR"` for most beats and `speaker: "ALT"` for **1 sharp rhetorical question beat** mid-video (Beat 5 or 6).
-2. POPULAR POST-CREDIT & KEY SCENE CLIPS + AI HYBRID:
-   - Whenever a beat references a famous released scene or post-credit scene (e.g., Clea meeting Doctor Strange, Loki holding the Yggdrasil timeline tree, Venom symbiote drop in No Way Home, Beast in The Marvels, Shang-Chi Ten Rings beacon), tag `visual_mode: "real_scene"` and write an exact, popular YouTube search string in `scene_clip_query` (include `"post credit scene"` or `"scene"`).
-   - For ANY unfilmed scene (like Doctor Doom in Doomsday, Battleworld, hypothetical twists, or specific objects), tag `visual_mode: "ai_scene"` — do NOT force unrelated old movie stills like Endgame cast shots onto Doomsday beats!
-   - Tag AT LEAST 5 BEATS as `visual_mode: "ai_scene"` and UP TO 7 BEATS as `visual_mode: "real_scene"`.
-   - For `"real_scene"` beats, set `beat_tmdb_title` to the exact ALREADY RELEASED movie or TV show where that scene happens.
-   - In `ai_scene_prompt`, NEVER write brand or movie titles (no "Marvel", "Avengers", "DC", "HBO") so no logos or text appear on screen.
-3. Output a 3-6 word `music_search_query` matching this franchise's iconic sound.
-4. {ending_rule}
+2. STRICT CANON ACCURACY & UNRELEASED-PROJECT GUARDRAIL:
+   - Distinguish ALREADY RELEASED movies/shows/books from UNRELEASED upcoming titles (e.g., Avengers: Doomsday, Dune: Part Three, Harry Potter HBO, The Batman Part II).
+   - NEVER pretend an unreleased movie or episode has already aired! NEVER invent fake "Episode 1" scenes, fake post-credit scenes, fake Latin phrases, or misattributed Easter eggs (e.g., do NOT claim the Darkhold appeared in Loki, or that Dumbledore has a portrait in Year 1).
+   - Anchor the first half ONLY in 100% real, verifiable canon from released films, shows, or source books—then frame what happens in the upcoming project clearly as a theory/speculation ("Could...", "What if...", "This theory suggests...").
+3. VISUAL HOOK + REAL SCENES + PHYSICAL AI PROMPTS:
+   - Beat 1 (opening hook) MUST be visually explosive: tag Beat 1 as `visual_mode: "ai_scene"` unless referencing a famous moving released scene clip.
+   - Whenever a beat references a famous ALREADY RELEASED scene or post-credit scene, tag `visual_mode: "real_scene"`, set `beat_tmdb_title` to that exact ALREADY RELEASED title, and write a clean YouTube search string in `scene_clip_query`.
+   - For ANY unfilmed scene, hypothetical twist, or Beat 12 (outro CTA), tag `visual_mode: "ai_scene"`. Tag 5 beats as `ai_scene` and 6-7 beats as `real_scene`.
+   - PHYSICAL APPEARANCE RULE: AI image generators do NOT reliably know character names alone. In EVERY `ai_scene_prompt`, explicitly describe physical traits, clothing, species, colors, and setting (e.g., "muscular blue-furred mutant scientist wearing round glasses and a white lab coat" instead of just "Beast"; "Black woman in a white-and-black tactical space suit with glowing blue energy" instead of "Monica"; "colossal eyeless tooth-ringed desert sandworm bursting from sand with NO legs" instead of "sandworm").
+   - STRICT ZERO-TEXT / ZERO-RUNE BAN: NEVER ask for text, letters, carved words, glowing runes, book titles, maps with labels, neon signs, logos, or "Part 2" graphics in `ai_scene_prompt`. Beat 12 (CTA) MUST depict a moody, atmospheric, text-free cinematic scene (e.g., silhouetted figure overlooking a glowing horizon or starry cosmos).
+4. Output a 3-6 word `music_search_query` matching this franchise's iconic sound.
+5. {ending_rule}
 
 Return STRICT JSON:
 {{

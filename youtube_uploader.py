@@ -45,7 +45,14 @@ def upload_scheduled_short(video_path, script, publish_at_iso, is_preview=False)
     creds.refresh(Request())
     youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
 
-    ftag = "".join(ch for ch in script.get("franchise", "Marvel") if ch.isalnum())
+    fran_raw = script.get("franchise", "")
+    ftag = "".join(ch for ch in fran_raw if ch.isalnum()) or "Cinema"
+    is_marvel = any(k in fran_raw.lower() for k in ("marvel", "mcu", "avengers", "spider", "x-men", "deadpool", "loki"))
+    tags = (
+        ["Shorts", "Marvel", "MCU", "AvengersDoomsday", "MovieTheories", "EasterEggs", ftag]
+        if is_marvel
+        else ["Shorts", "MovieTheories", "EasterEggs", "SceneBreakdown", "Cinema", ftag]
+    )
     status_obj = {"privacyStatus": "unlisted" if is_preview else "private", "selfDeclaredMadeForKids": False}
     if not is_preview and publish_at_iso:
         status_obj["publishAt"] = publish_at_iso
@@ -54,7 +61,7 @@ def upload_scheduled_short(video_path, script, publish_at_iso, is_preview=False)
         "snippet": {
             "title": str(script["title"])[:100],
             "description": str(script["description"])[:4500],
-            "tags": ["Shorts", "Marvel", "AvengersDoomsday", "MovieTheories", "EasterEggs", ftag][:15],
+            "tags": tags[:15],
             "categoryId": "24",
             "defaultLanguage": "en",
         },
