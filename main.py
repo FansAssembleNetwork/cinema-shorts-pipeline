@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import shutil
 import tempfile
@@ -16,12 +17,23 @@ from youtube_uploader import detect_slot_and_publish_time, upload_scheduled_shor
 app = Flask(__name__)
 
 
+def _normalize_tts_narration(text):
+    """Fix TTS pronunciation of multiverse numbers & slot times without altering on-screen captions."""
+    t = str(text or "")
+    t = re.sub(r"\bEarth[-\s]?616\b", "Earth six one six", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bEarth[-\s]?828\b", "Earth eight two eight", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bEarth[-\s]?10,?005\b", "Earth ten thousand and five", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b6:16\b", "six sixteen", t)
+    t = re.sub(r"\b1:13\b", "one thirteen", t)
+    return t
+
+
 @app.route("/admin/update-config", methods=["POST"])
 def admin_update_config():
     try:
         sheets_svc = get_sheets_service()
         update_enhanced_config(sheets_svc)
-        return jsonify({"status": "ok", "message": "Config updated (50% Marvel (6:16 PM Earth-616 slot only) + automated MUSIC_MODE)"}), 200
+        return jsonify({"status": "ok", "message": "Config updated (50% Marvel — 6:16 PM Earth-616 slot only)"}), 200
     except Exception as e:
         return jsonify({"status": "error", "error": str(e)}), 500
 
@@ -54,8 +66,16 @@ def run_pipeline():
 
         print(f"[STAGE 4] Building audio & movie music (+{time.time()-t_start:.1f}s)", flush=True)
         music_query = script.get("music_search_query") or f"{topic['upcoming_title']} theme"
+        tts_beats = [
+            {
+                **b,
+                "narration": _normalize_tts_narration(b.get("narration", "")),
+                "pause_after_ms": max(150, int(b.get("pause_after_ms") or 150)),
+            }
+            for b in beats
+        ]
         beat_durs, total_dur, mixed_m4a, bgm_source = build_audio_track(
-            beats, cfg, topic.get("music_theme", "mystery_dark"), music_query, work_dir
+            tts_beats, cfg, topic.get("music_theme", "mystery_dark"), music_query, work_dir
         )
 
         print(f"[STAGE 5] Composing visuals & video (+{time.time()-t_start:.1f}s)", flush=True)
@@ -67,17 +87,19 @@ def run_pipeline():
         print(f"[STAGE 6] Uploading to YouTube (+{time.time()-t_start:.1f}s)", flush=True)
         video_id = upload_scheduled_short(final_mp4, script, publish_at_iso, is_preview=is_preview)
 
-        queue_action = "none"
+        queue_action = "preview_queue_preserved" if is_preview else "none"
+        logged_to_sheet = False
         if not skip_log:
-            if topic["story_mode"] == "PART1_CLIFFHANGER":
-                sid = enqueue_part1_cliffhanger(
-                    sheets_svc, script["franchise"], script["title"],
-                    script.get("cliffhanger_hook", script["title"]), script.get("part2_resolution_notes", ""),
-                )
-                queue_action = f"enqueued_{sid}"
-            elif topic["story_mode"] == "PART2_RESOLUTION" and topic.get("queue_row_number"):
-                mark_part2_completed(sheets_svc, topic["queue_row_number"])
-                queue_action = f"completed_row_{topic['queue_row_number']}"
+            if not is_preview:
+                if topic["story_mode"] == "PART1_CLIFFHANGER":
+                    sid = enqueue_part1_cliffhanger(
+                        sheets_svc, script["franchise"], script["title"],
+                        script.get("cliffhanger_hook", script["title"]), script.get("part2_resolution_notes", ""),
+                    )
+                    queue_action = f"enqueued_{sid}"
+                elif topic["story_mode"] == "PART2_RESOLUTION" and topic.get("queue_row_number"):
+                    mark_part2_completed(sheets_svc, topic["queue_row_number"])
+                    queue_action = f"completed_row_{topic['queue_row_number']}"
 
             raw_sources = " | ".join(f"{c.get('title', '')} | {c.get('link', '')}" for c in topic.get("live_clues", []))
             if newly_used_media:
@@ -89,18 +111,19 @@ def run_pipeline():
                 f"[{topic['story_mode']}|{topic.get('content_pillar','')}] {topic['franchise']}: {topic['upcoming_title']}",
                 video_id, raw_sources, publish_at_iso, slot_tag, is_preview=is_preview,
             )
+            logged_to_sheet = True
 
         elapsed = round(time.time() - t_start, 1)
-        print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id}", flush=True)
+        print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v16.2", "elapsed_sec": elapsed,
+            "status": "success", "version": "v16.3", "elapsed_sec": elapsed,
             "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "music_query": music_query,
             "bgm_source": bgm_source, "real_pct": real_pct, "ai_pct": ai_pct,
             "visual_sources": visual_sources, "franchise": script["franchise"],
             "title": script["title"], "duration_sec": round(total_dur, 2),
-            "queue_action": queue_action, "video_id": video_id,
-            "url": f"https://youtube.com/shorts/{video_id}",
+            "queue_action": queue_action, "logged_to_sheet": logged_to_sheet,
+            "video_id": video_id, "url": f"https://youtube.com/shorts/{video_id}",
         }), 200
     except Exception as e:
         import traceback
@@ -112,4 +135,4 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "version": "v16.2"}), 200
+    return jsonify({"status": "ok", "version": "v16.3"}), 200

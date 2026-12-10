@@ -133,6 +133,8 @@ def _build_clean_ai_prompt(prompt_text, beat_idx=0):
     )
     cleaned = _TEXT_PROP_RE.sub("luminous energy", prompt_text or "")
     cleaned = _CGI_BUZZ_RE.sub("live-action cinema", cleaned)
+    cleaned = re.sub(r"\banchors?\b", "glowing multiverse nexus core", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bseeds?\b", "living cosmic energy spark", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s+", " ", cleaned).strip().rstrip(".")
     return (
         f"Authentic unedited live-action feature film screencap: {cleaned}. "
@@ -271,6 +273,52 @@ def _fetch_tmdb_assets_for_entity(entity_title):
     return {"stills": stills[:16], "yt_keys": yt_keys[:2]}
 
 
+_YT_REJECT_RE = re.compile(
+    r"\b(explained|breakdown|theory|theories|review|reaction|reacts?|easter eggs?|things you missed|"
+    r"details you missed|top\s*\d+|ranked|recap|podcast|interview|pitch meeting|honest trailer|"
+    r"new rockstars|heavy spoilers|screencrush|screen crush|emergency awesome|canadian lad|watchmojo|"
+    r"looper|nerdist|screen rant|screenrant|screen master|comicbook|edit|tribute|amv|fan\s*made|"
+    r"concept trailer|who is|why\s|how\s|shorts|vs\.?|versus)\b|#shorts",
+    flags=re.IGNORECASE,
+)
+
+_YT_PREFER_RE = re.compile(
+    r"\b(clip|scene|4k|uhd|hd|1080p|imax|movieclips|official|post[-\s]?credit|mid[-\s]?credit|blu[-\s]?ray|fight|battle)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _pick_clean_yt_candidate(lines):
+    """Score ytsearch5 flat-playlist metadata and return the cleanest raw movie clip ID (rejecting hosts/commentary)."""
+    best_id, best_score = None, -999
+    for ln in lines:
+        parts = ln.split("\t")
+        if len(parts) < 4:
+            continue
+        vid_id, dur_s, channel, title = parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3].strip()
+        if not vid_id or len(vid_id) < 8:
+            continue
+        blob = f"{title} {channel}"
+        if _YT_REJECT_RE.search(blob):
+            continue
+        try:
+            dur_val = float(dur_s) if dur_s and dur_s.upper() != "NA" else 120.0
+        except ValueError:
+            dur_val = 120.0
+        # Reject tiny Shorts re-edits (<18s) and long video essays (>11 min)
+        if dur_val < 18 or dur_val > 660:
+            continue
+        score = len(_YT_PREFER_RE.findall(blob)) * 10
+        if 35 <= dur_val <= 320:
+            score += 6
+        if "movieclips" in channel.lower() or "official" in channel.lower() or "marvel entertainment" in channel.lower():
+            score += 12
+        if score > best_score:
+            best_score = score
+            best_id = vid_id
+    return best_id
+
+
 def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=7):
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state["vision_blocked"]:
@@ -283,9 +331,11 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64}})
     parts.append({
         "text": (
-            f"Narration: '{narration}'\nExpected scene: '{expected_subject}'\n"
-            f"Pick the ONE image index that is an actual movie/TV scene matching the narration. "
-            f"STRICTLY REJECT promotional cast posters, floating-head ensemble collages, logos, or unrelated characters with score <= 3. "
+            f"Narration: '{narration}'\nExpected movie/TV scene: '{expected_subject}'\n"
+            f"Pick the ONE image index that is a CLEAN, unedited movie/TV scene frame matching the narration. "
+            f"STRICTLY REJECT (give score <= 2): any YouTube host or commentator speaking to camera in a room/in front of shelves, "
+            f"split-screen or side-by-side comparison frames, large channel watermarks or burned-in subtitles, "
+            f"promotional cast posters, floating-head collages, or unrelated characters. "
             f"Return STRICT JSON: {{\"best_index\": 0, \"score\": 1-10}}."
         )
     })
@@ -314,7 +364,7 @@ def _get_yt_cookies_path():
 
 
 def _resolve_ytdlp_stream_fast(target, state):
-    """Serialized, throttled yt-dlp resolver. Skips cleanly in 0ms when YT_COOKIES_B64 is not set."""
+    """Serialized, throttled yt-dlp resolver: scans top 5 metadata hits to reject commentary/hosts before fetching 1 clean clip."""
     if state["ytdlp_blocked"]:
         return None, None
     ck = _get_yt_cookies_path()
@@ -328,6 +378,31 @@ def _resolve_ytdlp_stream_fast(target, state):
     with _YTDLP_LOCK:
         if state["ytdlp_blocked"] or state.get("yt_clips_left", 0) <= 0:
             return None, None
+
+        watch_url = target
+        if target.startswith("ytsearch"):
+            raw_q = target.split(":", 1)[1].strip()
+            if not re.search(r"\b(clip|scene|4k|hd)\b", raw_q, flags=re.I):
+                raw_q = f"{raw_q} movie scene clip HD"
+            search_cmd = [
+                "yt-dlp", "--flat-playlist", "--no-warnings", "--force-ipv4",
+                "--js-runtimes", "deno",
+                "--cookies", ck,
+                "--print", "%(id)s\t%(duration)s\t%(channel)s\t%(title)s",
+                f"ytsearch5:{raw_q}",
+            ]
+            try:
+                sp = subprocess.run(search_cmd, capture_output=True, text=True, timeout=14)
+                meta_lines = [ln for ln in (sp.stdout or "").splitlines() if "\t" in ln]
+                chosen_id = _pick_clean_yt_candidate(meta_lines)
+                if not chosen_id:
+                    print(f"[YTDLP FILTER] Rejected all 5 commentary/non-clip results for: {raw_q}", flush=True)
+                    return None, None
+                watch_url = f"https://www.youtube.com/watch?v={chosen_id}"
+            except Exception as e:
+                print(f"[YTDLP SEARCH SKIP] {e}", flush=True)
+                return None, None
+
         cmd = [
             "yt-dlp", "--no-playlist", "--no-warnings", "--force-ipv4",
             "--js-runtimes", "deno",
@@ -335,7 +410,7 @@ def _resolve_ytdlp_stream_fast(target, state):
             "--cookies", ck,
             "--print", "id", "--print", "urls",
             "-f", "best[height<=720][ext=mp4]/best[height<=720]",
-            target,
+            watch_url,
         ]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=18)
@@ -343,7 +418,7 @@ def _resolve_ytdlp_stream_fast(target, state):
             if len(lines) >= 2 and lines[1].startswith("http"):
                 return lines[0], lines[1]
             err_snip = (proc.stderr or "").strip().replace("\n", " ")[:220]
-            print(f"[YTDLP CIRCUIT OPEN] target={target} err={err_snip}", flush=True)
+            print(f"[YTDLP CIRCUIT OPEN] target={watch_url} err={err_snip}", flush=True)
             state["ytdlp_blocked"] = True
         except Exception as e:
             print(f"[YTDLP CIRCUIT OPEN] timeout/exc: {e}", flush=True)
@@ -354,7 +429,7 @@ def _resolve_ytdlp_stream_fast(target, state):
 def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, narration, dur, out_mp4, work_dir, idx, claim_fn, state):
     if state["ytdlp_blocked"] or state.get("yt_clips_left", 0) <= 0:
         return None, None
-    target = f"ytsearch1:{scene_query}" if scene_query else (f"https://www.youtube.com/watch?v={yt_keys[0]}" if yt_keys else None)
+    target = f"ytsearch5:{scene_query}" if scene_query else (f"https://www.youtube.com/watch?v={yt_keys[0]}" if yt_keys else None)
     if not target:
         return None, None
 
@@ -363,7 +438,7 @@ def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, na
         return None, None
 
     cand_frames = []
-    for t_i, ts in enumerate((8 + (idx % 3) * 4, 22 + (idx % 3) * 5)):
+    for t_i, ts in enumerate((10 + (idx % 3) * 4, 24 + (idx % 3) * 5)):
         mkey = f"yt:{vid_id}:{ts // 15}"
         if not claim_fn(mkey, dry_run=True):
             continue
@@ -382,7 +457,7 @@ def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, na
         return None, None
 
     if not state["vision_blocked"]:
-        best_idx = _vision_pick_best_image([fp for _, _, fp in cand_frames], expected_subject, narration, state, min_score=6)
+        best_idx = _vision_pick_best_image([fp for _, _, fp in cand_frames], expected_subject, narration, state, min_score=7)
         if best_idx is None:
             return None, None
     else:
