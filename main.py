@@ -116,7 +116,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v16.3", "elapsed_sec": elapsed,
+            "status": "success", "version": "v16.4", "elapsed_sec": elapsed,
             "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "music_query": music_query,
             "bgm_source": bgm_source, "real_pct": real_pct, "ai_pct": ai_pct,
@@ -135,4 +135,10 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "version": "v16.3"}), 200
+    from visual_composer import _pot_server_healthy
+    return jsonify({
+        "status": "ok",
+        "version": "v16.4",
+        "pot_server": "ok" if _pot_server_healthy() else "down",
+        "yt_cookies": "set" if os.environ.get("YT_COOKIES_B64", "").strip() else "unset",
+    }), 200

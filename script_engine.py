@@ -79,6 +79,13 @@ def _validate_script_quality(script):
     if not any(k in last_line for k in ("like", "subscribe", "comment", "guess")):
         return False, "Final beat missing Like/Comment/Subscribe CTA"
 
+    if re.search(r"(?:secret wars|doomsday|brand new day|dune\s*part\s*three|batman\s*part\s*ii)[^.!?]{0,35}(?:post[-\s]?credit|mid[-\s]?credit|episode\s*1)", full_text):
+        return False, "Hallucinated post-credit or aired scene for an unreleased project"
+
+    dangling_re = re.compile(r"\b(?:but\s+someone|a|an|the|and|but|or|with|from|into|of|to|for|that|which|whose)[.?!]*$", re.IGNORECASE)
+    if any(dangling_re.search(ln) for ln in narration_lines):
+        return False, "One or more beats end mid-sentence on a dangling word; complete every thought cleanly"
+
     found_cliches = [c for c in BANNED_CLICHES if c in full_text]
     if found_cliches:
         return False, f"Contains stiff or cliche phrases: {', '.join(found_cliches)}"

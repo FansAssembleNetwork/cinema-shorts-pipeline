@@ -187,8 +187,8 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
     return False
 
 
-def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None):
-    """Hard 5-image cap per Short: 1 Hook (Beat 0) + 3 Body + 1 Outro (CTA beat) ~= max 1,248 Neurons/Short."""
+def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None, is_explicit_ai=True):
+    """Hard 5-image cap per Short: 1 Hook + 3 Body (explicit ai_scene prioritized) + 1 Outro."""
     bucket = None
     if state is not None:
         last_idx = state.get("last_idx", -1)
@@ -199,9 +199,12 @@ def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None):
             elif beat_idx == last_idx and state.get("outro_ai_left", 0) > 0:
                 state["outro_ai_left"] -= 1
                 bucket = "outro_ai_left"
-            elif state.get("body_ai_left", 0) > 0:
+            elif is_explicit_ai and state.get("body_ai_left", 0) > 0:
                 state["body_ai_left"] -= 1
                 bucket = "body_ai_left"
+            elif state.get("spare_ai_left", 0) > 0:
+                state["spare_ai_left"] -= 1
+                bucket = "spare_ai_left"
             else:
                 return None
     if _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=beat_idx, state=state):
@@ -212,9 +215,16 @@ def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None):
     return None
 
 
+_UNRELEASED_TMDB_RE = re.compile(
+    r"\b(doomsday|secret wars|dune[:\s]+(?:part\s*three|messiah)|batman\s+part\s*ii|batman\s*2|"
+    r"hunt for gollum|harry potter\s*\(?hbo|house of the dragon\s*season\s*3)\b",
+    flags=re.IGNORECASE,
+)
+
+
 def _fetch_tmdb_assets_for_entity(entity_title):
-    """Fetch real scene stills: TV episode stills FIRST (never posters), then poster-filtered widescreen backdrops."""
-    if not TMDB_API_KEY or not entity_title:
+    """Fetch real scene stills: TV episode stills FIRST (never posters), skipping unreleased titles."""
+    if not TMDB_API_KEY or not entity_title or _UNRELEASED_TMDB_RE.search(entity_title):
         return {"stills": [], "yt_keys": []}
     stills, yt_keys, seen = [], [], set()
     try:
@@ -363,15 +373,24 @@ def _get_yt_cookies_path():
     return path
 
 
+def _pot_server_healthy():
+    try:
+        r = requests.get("http://127.0.0.1:4416/ping", timeout=1.5)
+        return r.status_code == 200
+    except Exception:
+        return False
+
+
 def _resolve_ytdlp_stream_fast(target, state):
-    """Serialized, throttled yt-dlp resolver: scans top 5 metadata hits to reject commentary/hosts before fetching 1 clean clip."""
+    """Serialized yt-dlp resolver: anonymous ytsearch5 -> PO Token (no cookies) first -> cookies fallback."""
     if state["ytdlp_blocked"]:
         return None, None
     ck = _get_yt_cookies_path()
-    if not ck:
+    pot_ok = state.get("pot_available", False)
+    if not pot_ok and not ck:
         if not state.get("ytdlp_skip_logged"):
             state["ytdlp_skip_logged"] = True
-            print("[YTDLP SKIP] YT_COOKIES_B64 not set; skipping YouTube clip fetch until cookies are added.", flush=True)
+            print("[YTDLP SKIP] Neither bgutil PO Token server nor YT_COOKIES_B64 is active.", flush=True)
         state["ytdlp_blocked"] = True
         return None, None
 
@@ -384,10 +403,10 @@ def _resolve_ytdlp_stream_fast(target, state):
             raw_q = target.split(":", 1)[1].strip()
             if not re.search(r"\b(clip|scene|4k|hd)\b", raw_q, flags=re.I):
                 raw_q = f"{raw_q} movie scene clip HD"
+            # Anonymous flat-playlist search (never burns cookie trust)
             search_cmd = [
                 "yt-dlp", "--flat-playlist", "--no-warnings", "--force-ipv4",
                 "--js-runtimes", "deno",
-                "--cookies", ck,
                 "--print", "%(id)s\t%(duration)s\t%(channel)s\t%(title)s",
                 f"ytsearch5:{raw_q}",
             ]
@@ -396,32 +415,56 @@ def _resolve_ytdlp_stream_fast(target, state):
                 meta_lines = [ln for ln in (sp.stdout or "").splitlines() if "\t" in ln]
                 chosen_id = _pick_clean_yt_candidate(meta_lines)
                 if not chosen_id:
-                    print(f"[YTDLP FILTER] Rejected all 5 commentary/non-clip results for: {raw_q}", flush=True)
+                    print(f"[YTDLP FILTER] No clean clip in top 5 for: {raw_q}", flush=True)
                     return None, None
                 watch_url = f"https://www.youtube.com/watch?v={chosen_id}"
             except Exception as e:
                 print(f"[YTDLP SEARCH SKIP] {e}", flush=True)
                 return None, None
 
-        cmd = [
-            "yt-dlp", "--no-playlist", "--no-warnings", "--force-ipv4",
-            "--js-runtimes", "deno",
-            "--sleep-requests", "1",
-            "--cookies", ck,
-            "--print", "id", "--print", "urls",
-            "-f", "best[height<=720][ext=mp4]/best[height<=720]",
-            watch_url,
-        ]
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=18)
-            lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
-            if len(lines) >= 2 and lines[1].startswith("http"):
-                return lines[0], lines[1]
-            err_snip = (proc.stderr or "").strip().replace("\n", " ")[:220]
-            print(f"[YTDLP CIRCUIT OPEN] target={watch_url} err={err_snip}", flush=True)
+        strategies = []
+        if pot_ok and not state.get("pot_blocked"):
+            strategies.append(("pot_only", [
+                "yt-dlp", "--no-playlist", "--no-warnings", "--force-ipv4",
+                "--js-runtimes", "deno", "--sleep-requests", "1.5",
+                "--print", "id", "--print", "urls",
+                "-f", "best[height<=720][ext=mp4]/best[height<=720]",
+                watch_url,
+            ]))
+        if ck and not state.get("cookies_blocked"):
+            strategies.append(("cookies", [
+                "yt-dlp", "--no-playlist", "--no-warnings", "--force-ipv4",
+                "--js-runtimes", "deno", "--sleep-requests", "1.5",
+                "--cookies", ck,
+                "--extractor-args", "youtubepot-bgutilhttp:base_url=http://127.0.0.1:9",
+                "--print", "id", "--print", "urls",
+                "-f", "best[height<=720][ext=mp4]/best[height<=720]",
+                watch_url,
+            ]))
+
+        if not strategies:
             state["ytdlp_blocked"] = True
-        except Exception as e:
-            print(f"[YTDLP CIRCUIT OPEN] timeout/exc: {e}", flush=True)
+            return None, None
+
+        last_err = ""
+        for mode_name, cmd in strategies:
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=22)
+                lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+                if len(lines) >= 2 and lines[1].startswith("http"):
+                    print(f"[YTDLP OK] mode={mode_name} id={lines[0]}", flush=True)
+                    return lines[0], lines[1]
+                err_snip = (proc.stderr or "").strip().replace("\n", " ")[:200]
+                last_err = f"{mode_name}: {err_snip}"
+                if "Sign in to confirm" in err_snip or "bot" in err_snip.lower():
+                    state[f"{mode_name}_blocked"] = True
+                    print(f"[YTDLP AUTH BLOCK] {last_err}", flush=True)
+            except Exception as e:
+                last_err = f"{mode_name}: {e}"
+                print(f"[YTDLP EXC] {last_err}", flush=True)
+
+        if (not pot_ok or state.get("pot_blocked")) and (not ck or state.get("cookies_blocked")):
+            print(f"[YTDLP CIRCUIT OPEN] All auth modes blocked ({last_err})", flush=True)
             state["ytdlp_blocked"] = True
     return None, None
 
@@ -550,7 +593,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                         os.replace(chosen_cp, out_jpg)
                         return idx, out_jpg, False, f"real_tmdb_still:{resolved_ent}", chosen_key
 
-    ai_tag = _generate_ai_scene(ai_prompt, out_jpg, beat_idx=idx, state=state)
+    ai_tag = _generate_ai_scene(ai_prompt, out_jpg, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
     if ai_tag:
         tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_dynamic"
         return idx, out_jpg, False, tag, None
@@ -956,14 +999,26 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     media_lock = threading.Lock()
     used_media = set(past_media_keys or [])
     newly_used_media = []
+    pot_ok = _pot_server_healthy()
+    explicit_body_ai = sum(
+        1 for i, b in enumerate(beats)
+        if 0 < i < last_idx and (b.get("visual_mode") or "").lower() == "ai_scene"
+    )
+    reserved_body = min(3, explicit_body_ai)
+    spare_body = max(0, 3 - reserved_body)
+    print(f"[VISUAL INIT] pot_server={pot_ok} explicit_body_ai={explicit_body_ai} reserved_body={reserved_body} spare_body={spare_body}", flush=True)
     state = {
         "ytdlp_blocked": False,
         "ytdlp_skip_logged": False,
+        "pot_available": pot_ok,
+        "pot_blocked": False,
+        "cookies_blocked": False,
         "yt_clips_left": 5,
         "vision_blocked": False,
         "cf_blocked": False,
         "hook_ai_left": 1,
-        "body_ai_left": 3,
+        "body_ai_left": reserved_body,
+        "spare_ai_left": spare_body,
         "outro_ai_left": 1,
         "last_idx": last_idx,
         "budget_lock": threading.Lock(),
