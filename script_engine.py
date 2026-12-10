@@ -47,24 +47,51 @@ def _validate_script_quality(script):
         return False, "Output is not a JSON object"
     beats = script.get("beats") or []
     if len(beats) < 10 or len(beats) > 13:
-        return False, f"Got {len(beats)} beats (need 11-12 so video stays under 55 seconds)"
+        return False, f"Got {len(beats)} beats (need 11-12 so video runs 40-54 seconds)"
 
     narration_lines = [(b.get("narration") or "").strip() for b in beats]
     full_text = " ".join(narration_lines).lower()
     total_words = sum(len(ln.split()) for ln in narration_lines)
 
-    if total_words < 92 or total_words > 128:
-        return False, f"Word count {total_words} out of range (need 98-122 words for 40-52s Short)"
+    if total_words < 90 or total_words > 145:
+        return False, f"Word count {total_words} out of range (need 98-135 words for 40-54s Short)"
 
     short_beats = sum(1 for ln in narration_lines if len(ln.split()) < 6)
-    if short_beats > 2:
+    if short_beats > 3:
         return False, f"{short_beats} choppy short beats (<6 words); write natural flowing sentences"
+
+    last_line = narration_lines[-1].lower()
+    if not any(k in last_line for k in ("like", "subscribe", "comment", "guess")):
+        return False, "Final beat missing Like/Comment/Subscribe CTA"
 
     found_cliches = [c for c in BANNED_CLICHES if c in full_text]
     if found_cliches:
         return False, f"Contains hollow trailer cliches: {', '.join(found_cliches)}"
 
     return True, "ok"
+
+
+def _score_script_candidate(script):
+    if not isinstance(script, dict):
+        return -1
+    beats = script.get("beats") or []
+    n = len(beats)
+    if n == 0:
+        return -1
+    words = sum(len((b.get("narration") or "").split()) for b in beats)
+    score = 0
+    if 10 <= n <= 13:
+        score += 100
+    else:
+        score += n * 5
+    if 90 <= words <= 145:
+        score += 50
+    elif 80 <= words <= 160:
+        score += 25
+    last_line = (beats[-1].get("narration") or "").lower()
+    if any(k in last_line for k in ("like", "subscribe", "comment", "guess")):
+        score += 30
+    return score
 
 
 def _call_gemini_rest_json(model_id, prompt, temperature=0.68):
@@ -103,7 +130,7 @@ def _call_groq_70b_json(prompt, temperature=0.70):
                     {"role": "user", "content": prompt},
                 ],
                 "temperature": temperature,
-                "max_tokens": 4096,
+                "max_tokens": 6144,
             }
             if g_model.startswith("openai/gpt-oss"):
                 payload["reasoning_effort"] = "medium"
@@ -118,7 +145,7 @@ def _call_groq_70b_json(prompt, temperature=0.70):
                 continue
             text = r.json()["choices"][0]["message"]["content"]
             parsed = _parse_json_safe(text)
-            if isinstance(parsed, dict) and parsed.get("beats"):
+            if isinstance(parsed, dict) and len(parsed.get("beats") or []) >= 10:
                 print(f"[SCRIPT FALLBACK] Generated via Groq {g_model}", flush=True)
                 return parsed
             last_err = f"Groq {g_model}: missing beats"
@@ -160,19 +187,28 @@ def _call_cloudflare_70b_json(prompt, temperature=0.70):
 
 def _call_llm_with_quality_gate(prompt, temperature=0.70):
     tried_errors = []
-    candidate = None
+    best_candidate = None
+    best_score = -1
+
+    def _track(cand):
+        nonlocal best_candidate, best_score
+        sc = _score_script_candidate(cand)
+        if sc > best_score:
+            best_score = sc
+            best_candidate = cand
 
     for idx, model_id in enumerate(GEMINI_MODEL_CHAIN):
         try:
             parsed = _call_gemini_rest_json(model_id, prompt, temperature=temperature)
+            _track(parsed)
             ok, reason = _validate_script_quality(parsed)
             if ok:
                 print(f"[SCRIPT] Passed quality gate via Gemini {model_id}", flush=True)
                 return parsed
             print(f"[SCRIPT RETRY] Gemini {model_id} failed gate ({reason}); retrying...", flush=True)
-            candidate = parsed
-            fix_prompt = prompt + f"\n\nFIX REQUIRED: Your draft was rejected because: {reason}. Rewrite cleanly within 11-12 beats and 98-120 total words!"
+            fix_prompt = prompt + f"\n\nFIX REQUIRED: Your draft was rejected because: {reason}. Return ALL 11-12 beats (100-130 total words) ending with the exact CTA beat!"
             parsed2 = _call_gemini_rest_json(model_id, fix_prompt, temperature=min(0.85, temperature + 0.1))
+            _track(parsed2)
             ok2, reason2 = _validate_script_quality(parsed2)
             if ok2:
                 print(f"[SCRIPT] Passed quality gate on retry via Gemini {model_id}", flush=True)
@@ -188,32 +224,45 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
     if GROQ_API_KEY:
         try:
             parsed = _call_groq_70b_json(prompt, temperature=temperature)
+            _track(parsed)
             ok, reason = _validate_script_quality(parsed)
             if ok:
+                print("[SCRIPT] Passed quality gate via Groq", flush=True)
                 return parsed
-            parsed2 = _call_groq_70b_json(prompt + f'\n\nFIX: {reason}', temperature=0.78)
-            if isinstance(parsed2, dict) and parsed2.get('beats'):
+            print(f"[SCRIPT GROQ RETRY] Failed gate ({reason}); rewriting...", flush=True)
+            fix_prompt = prompt + f"\n\nFIX REQUIRED: {reason}. You MUST output 11-12 complete beats (100-130 total words) ending with the exact CTA beat!"
+            parsed2 = _call_groq_70b_json(fix_prompt, temperature=0.75)
+            _track(parsed2)
+            ok2, reason2 = _validate_script_quality(parsed2)
+            if ok2:
+                print("[SCRIPT] Passed quality gate on retry via Groq", flush=True)
                 return parsed2
+            tried_errors.append(f"Groq gate: {reason2}")
         except Exception as g_err:
             tried_errors.append(str(g_err))
 
     try:
         parsed = _call_cloudflare_70b_json(prompt, temperature=temperature)
+        _track(parsed)
         ok, reason = _validate_script_quality(parsed)
         if ok:
+            print("[SCRIPT] Passed quality gate via Cloudflare", flush=True)
             return parsed
         print(f"[SCRIPT CF RETRY] Llama 70B failed gate ({reason}); rewriting...", flush=True)
-        candidate = parsed
-        fix_prompt = prompt + f"\n\nCRITICAL REWRITE REQUIRED: {reason}. Write 11-12 beats (98-120 total words) with concrete canon clues!"
+        fix_prompt = prompt + f"\n\nCRITICAL REWRITE REQUIRED: {reason}. Write ALL 11-12 beats (100-130 total words) ending with the exact CTA beat!"
         parsed2 = _call_cloudflare_70b_json(fix_prompt, temperature=0.78)
-        if isinstance(parsed2, dict) and parsed2.get("beats"):
+        _track(parsed2)
+        ok2, reason2 = _validate_script_quality(parsed2)
+        if ok2:
             return parsed2
+        tried_errors.append(f"CF gate: {reason2}")
     except Exception as cf_err:
         tried_errors.append(str(cf_err))
 
-    if candidate and candidate.get("beats"):
-        return candidate
-    raise RuntimeError("All LLM providers failed -> " + " | ".join(tried_errors))
+    if best_candidate and len(best_candidate.get("beats") or []) >= 10:
+        print(f"[SCRIPT BEST FALLBACK] Using highest-scoring valid-length draft (score={best_score}, beats={len(best_candidate['beats'])})", flush=True)
+        return best_candidate
+    raise RuntimeError("All LLM providers failed to produce a 10+ beat script -> " + " | ".join(tried_errors))
 
 
 def generate_validated_script(topic_packet, cfg, past_entries):

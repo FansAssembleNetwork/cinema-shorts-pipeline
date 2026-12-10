@@ -162,13 +162,22 @@ def is_marvel_franchise(text):
     return any(k in blob for k in MARVEL_KEYWORDS)
 
 
-def _lookup_canon_facts(franchise, title):
-    blob = f"{franchise} {title}".lower()
+def _match_pool_entry(franchise, title, extra_text=""):
+    query_kw = _extract_keywords(f"{title} {extra_text}")
+    best_entry, best_hits = None, 0
     for entry in MARVEL_PRIORITY_POOL + NON_MARVEL_FALLBACK_POOL:
-        key = entry[0].split("(")[0].strip().lower()
-        tkey = entry[1].split(":")[0].strip().lower()
-        if (tkey and tkey in blob) or (key and key in blob):
-            return entry[5]
+        entry_kw = _extract_keywords(f"{entry[1]} {entry[3]} {entry[4]} {entry[5]}")
+        hits = len(query_kw & entry_kw)
+        if hits > best_hits:
+            best_hits = hits
+            best_entry = entry
+    return best_entry if best_hits >= 2 else None
+
+
+def _lookup_canon_facts(franchise, title, extra_text=""):
+    matched = _match_pool_entry(franchise, title, extra_text)
+    if matched:
+        return matched[5]
     return (
         f"Verified canon rule: Use ONLY real scenes from already-released films, episodes, or books in {franchise}. "
         f"If {title} is unreleased, NEVER invent fake aired scenes or fake post-credits—label predictions strictly as fan theories."
@@ -455,15 +464,18 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls):
     # 1. Resolve a matching PENDING_PART2 cliffhanger in its own slot (Marvel -> 616, Non-Marvel -> A113)
     pending = get_pending_part2(sheets_svc, want_marvel=is_marvel_slot)
     if pending:
+        p2_extra = f"{pending['cliffhanger_hook']} {pending['resolution_notes']}"
+        matched_entry = _match_pool_entry(pending["franchise"], pending["part1_title"], p2_extra)
+        p2_tmdb = matched_entry[3] if matched_entry else ("Avengers: Endgame" if is_marvel_slot else pending["franchise"].split("(")[0].strip())
         return {
             "slot_tag": slot_tag,
             "story_mode": "PART2_RESOLUTION",
             "content_pillar": "SCENE_DECODE_TO_THEORY",
             "franchise": pending["franchise"],
             "upcoming_title": pending["part1_title"],
-            "tmdb_fallback": "Avengers: Endgame" if is_marvel_slot else pending["franchise"].split("(")[0].strip(),
+            "tmdb_fallback": p2_tmdb,
             "theory_angle": pending["resolution_notes"],
-            "canon_facts": _lookup_canon_facts(pending["franchise"], pending["part1_title"]),
+            "canon_facts": _lookup_canon_facts(pending["franchise"], pending["part1_title"], p2_extra),
             "part1_title": pending["part1_title"],
             "cliffhanger_hook": pending["cliffhanger_hook"],
             "queue_row_number": pending["row_number"],
