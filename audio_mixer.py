@@ -172,7 +172,7 @@ def get_duration(path):
 def _synth_line(text, voice_name, pause_ms, raw_mp3, trimmed_wav):
     client = texttospeech.TextToSpeechClient()
     voice = texttospeech.VoiceSelectionParams(language_code="en-US", name=voice_name)
-    cfg = texttospeech.AudioConfig(audio_encoding=texttospeech.AudioEncoding.MP3, speaking_rate=1.02)
+    cfg = texttospeech.AudioConfig(audio_encoding=texttospeech.AudioEncoding.MP3, speaking_rate=1.0)
     resp = client.synthesize_speech(input=texttospeech.SynthesisInput(text=_clean_for_tts(text)), voice=voice, audio_config=cfg)
     with open(raw_mp3, "wb") as f:
         f.write(resp.audio_content)
