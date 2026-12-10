@@ -16,7 +16,7 @@ CONTROL_SHEET_ID = os.environ["SPREADSHEET_ID"]
 UNIVERSES_SHEET_ID = os.environ.get("UNIVERSES_SHEET_ID", CONTROL_SHEET_ID)
 
 HTTP_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; Frame616Bot/3.3)",
+    "User-Agent": "Mozilla/5.0 (compatible; VerseWatchBot/4.0)",
     "Accept": "application/json, text/xml, application/rss+xml, */*",
 }
 
@@ -36,56 +36,111 @@ MARVEL_KEYWORDS = (
 )
 
 # Strictly for Slot 616 (6:16 PM IST — Earth-616 Marvel slot)
+# Tuple: (franchise, upcoming_title, release_date, tmdb_fallback, theory_angle, canon_facts)
 MARVEL_PRIORITY_POOL = [
-    ("Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Avengers: Endgame",
-     "Why Robert Downey Jr.'s Doctor Doom wears Tony Stark's face and how Endgame's time heist created his variant"),
-    ("Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Loki",
-     "How Doctor Doom plans to hijack Loki's Yggdrasil timeline tree to forge Battleworld"),
-    ("Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Doctor Strange in the Multiverse of Madness",
-     "Clea's incursion warning to Doctor Strange and how it triggers the opening battle of Doomsday"),
-    ("Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Shang-Chi and the Legend of the Ten Rings",
-     "The hidden beacon inside Shang-Chi's Ten Rings and Ms. Marvel's bangles signaling Doom's arrival"),
-    ("Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "The Marvels",
-     "Monica Rambeau trapped in the X-Men universe with Beast and Binary setting up the Earth-616 collision"),
-    ("Marvel Cinematic Universe (MCU)", "Spider-Man: Brand New Day", "Jul 2026", "Spider-Man: No Way Home",
-     "The forgotten Venom symbiote drop from No Way Home bonding to Peter Parker right before Doomsday"),
-    ("Marvel Cinematic Universe (MCU)", "Spider-Man: Brand New Day", "Jul 2026", "Spider-Man: No Way Home",
-     "The hidden loophole in Doctor Strange's memory spell that lets MJ or the Avengers remember Peter"),
-    ("Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 17, 2027", "Deadpool & Wolverine",
-     "The Anchor Being rule from Deadpool & Wolverine and who Earth-616's true Anchor Being really is"),
-    ("Marvel Cinematic Universe (MCU)", "Fantastic Four: First Steps", "2025-2026", "Avengers: Infinity War",
-     "How the Fantastic Four escape Galactus on Earth-828 and cross straight into Earth-616"),
-    ("Marvel Cinematic Universe (MCU)", "Thunderbolts* / New Avengers", "2025-2026", "Avengers: Endgame",
-     "Why Sentry's Void shadow powers could be the only weapon capable of stopping Doctor Doom"),
+    (
+        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Avengers: Endgame",
+        "Why Robert Downey Jr.'s Doctor Doom wears Tony Stark's face and how Endgame's time heist may have triggered his variant",
+        "Verified canon: Tony Stark sacrificed himself snapping away Thanos in Avengers: Endgame (2019). Avengers: Doomsday (releasing Dec 18, 2026) is a movie title—the villain is Victor von Doom (Doctor Doom), played by Robert Downey Jr. Never call the villain 'Doomsday'."
+    ),
+    (
+        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Loki",
+        "How Doctor Doom could target Loki's Yggdrasil timeline tree to reshape the multiverse into Battleworld",
+        "Verified canon: In the Loki Season 2 finale (2023), Loki destroyed the Temporal Loom, ascended to a throne at the End of Time, and holds the green glowing multiverse branches shaped like Yggdrasil. The Darkhold did NOT appear in Loki. Avengers: Doomsday is an unreleased movie—the villain is Doctor Doom."
+    ),
+    (
+        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Doctor Strange in the Multiverse of Madness",
+        "Clea's incursion warning to Doctor Strange and how it sets up the multiverse collapse in Avengers: Doomsday",
+        "Verified canon: In the Doctor Strange in the Multiverse of Madness (2022) mid-credits scene, Clea cuts open a glowing purple rift in New York City and tells Strange he caused an incursion as Strange's third eye opens. Treat what happens inside the Dark Dimension next as a theory."
+    ),
+    (
+        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Shang-Chi and the Legend of the Ten Rings",
+        "The hidden cosmic beacon inside Shang-Chi's Ten Rings and Kamala Khan's Quantum Bands linking to Doctor Doom",
+        "Verified canon: In the Shang-Chi (2021) mid-credits scene, Wong, Bruce Banner, and Carol Danvers discover the Ten Rings are broadcasting a beacon signal to an unknown destination. In The Marvels (2023), Kamala Khan's twin Quantum Bands tear open a rift between realities."
+    ),
+    (
+        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "The Marvels",
+        "Monica Rambeau trapped in the X-Men universe with Beast and Binary setting up the Earth-616 collision",
+        "Verified canon: In The Marvels (2023) mid-credits scene, Monica Rambeau wakes in a white X-Men medical bay alongside Maria Rambeau as Binary and blue-furred Dr. Hank McCoy (Beast) wearing round glasses and a lab coat, who mentions Professor Charles Xavier. No Darkhold appeared here."
+    ),
+    (
+        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Spider-Man: No Way Home",
+        "The forgotten drop of black Venom symbiote left behind in No Way Home and how it could bond to Peter Parker",
+        "Verified canon: In the Spider-Man: No Way Home (2021) mid-credits scene, Eddie Brock sits at a beach bar in Mexico before being pulled back to his universe, leaving one tiny living drop of black Venom symbiote crawling across the bar counter. Avengers: Doomsday is a movie title—the villain is Doctor Doom."
+    ),
+    (
+        "Marvel Cinematic Universe (MCU)", "Spider-Man: Brand New Day", "Jul 2026", "Spider-Man: No Way Home",
+        "The hidden loophole in Doctor Strange's memory spell from No Way Home that left Peter Parker's identity exposed",
+        "Verified canon: In Spider-Man: No Way Home (2021), Doctor Strange cast a spell making everyone forget Peter Parker exists, erasing MJ and Ned's personal memories of Peter while the world still remembers Spider-Man. Frame any hidden spell loophole strictly as a theory."
+    ),
+    (
+        "Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 17, 2027", "Deadpool & Wolverine",
+        "The Anchor Being rule from Deadpool & Wolverine and who Earth-616's true Anchor Being really is",
+        "Verified canon: In Deadpool & Wolverine (2024), TVA agent Paradox explains every timeline has an Anchor Being whose death slowly causes that universe to decay over thousands of years—Logan was Earth-10005's Anchor Being. Earth-616's Anchor Being has never been officially confirmed on screen."
+    ),
+    (
+        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Fantastic Four: First Steps",
+        "How the Fantastic Four's escape from Earth-828 into Earth-616 triggers Doctor Doom's arrival",
+        "Verified canon: Fantastic Four: First Steps (2025) takes place on retro-futuristic Earth-828 facing Galactus, and the Thunderbolts* (2025) post-credits scene shows the Fantastic Four's interdimensional spacecraft entering Earth-616 space. Treat Doctor Doom's next move as a theory."
+    ),
+    (
+        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Thunderbolts*",
+        "Why Sentry's terrifying Void shadow powers could be the one wild card Doctor Doom cannot control",
+        "Verified canon: In Thunderbolts* (2025), Bob Reynolds unlocks immense golden superhuman powers as Sentry, paired with his dark shadow persona the Void that traps victims in shadow rooms. Treat any battle between Sentry and Doctor Doom in Avengers: Doomsday as speculation."
+    ),
 ]
 
 # Strictly for Slot A113 (1:13 AM IST — 100% Non-Marvel global franchises)
 NON_MARVEL_FALLBACK_POOL = [
-    ("Dune Universe", "Dune: Part Three (Messiah)", "Dec 2026", "Dune: Part Two",
-     "Why Paul Atreides rejects the true Golden Path in Dune Messiah and the terrifying cost his son must pay"),
-    ("Wizarding World", "Harry Potter (HBO Series)", "2027", "Harry Potter and the Philosopher's Stone",
-     "Book-accurate lore details cut from the original Harry Potter films that the HBO reboot can finally reveal"),
-    ("DC Universe (DCU)", "The Batman Part II", "2027", "The Batman",
-     "How the flood in Gotham from The Batman sets up the Court of Owls hiding behind Wayne family history"),
-    ("Star Wars", "The Mandalorian & Grogu", "2026", "The Mandalorian",
-     "How the Mythosaur beneath Mandalore connects Grogu's training to the future of the Jedi Order"),
-    ("Stranger Things", "Stranger Things Universe", "2026", "Stranger Things",
-     "Why the Upside Down stayed frozen on November 6, 1983 and what Vecna was actually hiding in Hawkins"),
-    ("Game of Thrones / Westeros", "House of the Dragon Season 3", "2026", "House of the Dragon",
-     "The hidden Targaryen prophecy carved into the Valyrian dagger and why Aegon's Dream doomed their dynasty"),
-    ("Avatar", "Avatar: Fire and Ash", "Dec 2025", "Avatar: The Way of Water",
-     "Why the Ash People reject Eywa on Pandora and how their rebellion changes Kiri's true origin"),
-    ("Middle-earth", "The Lord of the Rings: The Hunt for Gollum", "2027", "The Lord of the Rings: The Fellowship of the Ring",
-     "The missing seventeen years between Bilbo's party and Frodo leaving the Shire when Aragorn tracked Gollum"),
+    (
+        "Dune Universe", "Dune: Part Three (Messiah)", "Dec 2026", "Dune: Part Two",
+        "Why Paul Atreides rejects the final step of the Golden Path and the terrifying burden left to his children",
+        "Verified canon: In Dune: Part Two (2024), Paul drinks the Water of Life, unlocks prescient visions of a galaxy-wide holy war, and claims the Imperial throne. In Frank Herbert's Dune lore, Paul glimpses the Golden Path to save humanity from extinction, but his son Leto II—not Paul—ultimately completes the full transformation."
+    ),
+    (
+        "Wizarding World", "Harry Potter (HBO Series)", "2027", "Harry Potter and the Philosopher's Stone",
+        "Book-accurate Hogwarts secrets cut from the original films that the upcoming HBO series can finally reveal",
+        "Verified canon: The HBO Harry Potter TV series has NOT aired yet—NEVER invent fake Episode 1 scenes or fake post-credit scenes. Reference only real canon from J.K. Rowling's books and the 2001–2011 films (like Peeves the Poltergeist, Dumbledore's full backstory, or the Marauders' true map origins) and frame HBO choices as speculation."
+    ),
+    (
+        "DC Universe (DCU)", "The Batman Part II", "2027", "The Batman",
+        "How the Riddler's Gotham flood in The Batman sets up the Court of Owls hiding behind Wayne family secrets",
+        "Verified canon: In The Batman (2022), the Riddler exposes Thomas Wayne's ties to Carmine Falcone and blows Gotham's seawalls to flood the city. The Batman Part II is unreleased—frame any Court of Owls or Mr. Freeze involvement clearly as a fan theory."
+    ),
+    (
+        "Star Wars", "The Mandalorian & Grogu", "2026", "The Mandalorian",
+        "How the ancient Mythosaur beneath Mandalore connects Grogu's path to the future of the Jedi and Mandalorians",
+        "Verified canon: In The Mandalorian Season 3 (2023), Bo-Katan Kryze witnesses a living Mythosaur beneath the Living Waters of Mandalore, and Din Djarin formally adopts Grogu as his apprentice. Frame future Galactic conflicts as theory."
+    ),
+    (
+        "Stranger Things", "Stranger Things Universe", "2026", "Stranger Things",
+        "Why the Upside Down stayed frozen on November 6, 1983 and what Vecna was really building beneath Hawkins",
+        "Verified canon: In Stranger Things Season 4 (2022), Nancy discovers the Upside Down is frozen on November 6, 1983—the exact day Will Byers vanished and Eleven opened the Mothergate, after earlier banishing Henry Creel (One/Vecna) into Dimension X."
+    ),
+    (
+        "Game of Thrones / Westeros", "House of the Dragon Season 3", "2026", "House of the Dragon",
+        "The hidden Targaryen prophecy carved into the Valyrian dagger and how Aegon's Dream doomed their dynasty",
+        "Verified canon: In House of the Dragon, King Viserys passes down Aegon the Conqueror's Song of Ice and Fire prophecy etched in fire-revealed Valyrian steel on the catspaw dagger. Never invent unaired Season 3 episodes."
+    ),
+    (
+        "Avatar", "Avatar: Fire and Ash", "Dec 2025", "Avatar: The Way of Water",
+        "Why the Ash People reject Eywa on Pandora and how their rebellion changes Kiri's mysterious origin",
+        "Verified canon: In Avatar: The Way of Water (2022), Kiri—born mysteriously from Grace Augustine's Avatar body—shows an unexplained deep connection to Eywa, commanding Pandoran sea life and hearing Eywa's heartbeat."
+    ),
+    (
+        "Middle-earth", "The Lord of the Rings: The Hunt for Gollum", "2027", "The Lord of the Rings: The Fellowship of the Ring",
+        "The missing seventeen years between Bilbo's birthday party and Frodo leaving the Shire when Aragorn hunted Gollum",
+        "Verified canon: In Tolkien's Fellowship of the Ring canon, 17 years pass between Bilbo leaving the One Ring and Frodo departing the Shire; during that gap Gandalf asks Aragorn to track Gollum across Middle-earth. The Hunt for Gollum film is unreleased—frame its scenes as speculation."
+    ),
 ]
 
 ENHANCED_CONTENT_PROMPT = (
-    "Decode real, verifiable hidden details, post-credits clues, and canon movie/series scenes, "
+    "You write for VerseWatch: decode real, verifiable hidden details, post-credits clues, and canon movie/series scenes, "
     "then escalate them into gripping, high-curiosity theories. Split content 50/50: 100% Marvel in the 6:16 PM IST "
-    "(Earth-616) slot anchored on Avengers: Doomsday and upcoming MCU phases, and 100% non-Marvel global franchises "
-    "(Dune, Harry Potter, DCU, Star Wars, Stranger Things, Westeros, Avatar, Anime) in the 1:13 AM IST (A113) slot. "
-    "NEVER invent fake scenes, fake Episode 1 moments, fake runes, or fake post-credit scenes for unreleased titles—"
-    "anchor every claim in verifiable released canon and label theories clearly as speculation."
+    "(Earth-616) slot anchored on Avengers: Doomsday and the MCU, and 100% non-Marvel global franchises "
+    "(Dune, Harry Potter, DCU, Star Wars, Stranger Things, Westeros, Avatar, Middle-earth) in the 1:13 AM IST (A113) slot. "
+    "NEVER invent fake scenes, fake Episode 1 moments, fake Latin phrases, or fake post-credit scenes for unreleased titles—"
+    "anchor every claim in verified released canon and label theories clearly as speculation."
 )
 
 STOPWORDS = {
@@ -105,6 +160,19 @@ STORY_QUEUE_HEADERS = [
 def is_marvel_franchise(text):
     blob = (text or "").lower()
     return any(k in blob for k in MARVEL_KEYWORDS)
+
+
+def _lookup_canon_facts(franchise, title):
+    blob = f"{franchise} {title}".lower()
+    for entry in MARVEL_PRIORITY_POOL + NON_MARVEL_FALLBACK_POOL:
+        key = entry[0].split("(")[0].strip().lower()
+        tkey = entry[1].split(":")[0].strip().lower()
+        if (tkey and tkey in blob) or (key and key in blob):
+            return entry[5]
+    return (
+        f"Verified canon rule: Use ONLY real scenes from already-released films, episodes, or books in {franchise}. "
+        f"If {title} is unreleased, NEVER invent fake aired scenes or fake post-credits—label predictions strictly as fan theories."
+    )
 
 
 def get_sheets_service():
@@ -361,7 +429,7 @@ def _fetch_reddit_theories(query):
     for sub in REDDIT_SUBS:
         url = f"https://www.reddit.com/r/{sub}/search.json?q={q}&restrict_sr=1&sort=top&t=month&limit=4"
         try:
-            r = requests.get(url, headers={"User-Agent": "python:frame616-bot:v3.3"}, timeout=5)
+            r = requests.get(url, headers={"User-Agent": "python:versewatch-bot:v4.0"}, timeout=5)
             if r.status_code != 200:
                 continue
             for ch in r.json().get("data", {}).get("children", []):
@@ -395,6 +463,7 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls):
             "upcoming_title": pending["part1_title"],
             "tmdb_fallback": "Avengers: Endgame" if is_marvel_slot else pending["franchise"].split("(")[0].strip(),
             "theory_angle": pending["resolution_notes"],
+            "canon_facts": _lookup_canon_facts(pending["franchise"], pending["part1_title"]),
             "part1_title": pending["part1_title"],
             "cliffhanger_hook": pending["cliffhanger_hook"],
             "queue_row_number": pending["row_number"],
@@ -408,7 +477,7 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls):
     if is_marvel_slot:
         # Slot 616 (6:16 PM IST): 100% Marvel only
         fresh_marvel = [m for m in MARVEL_PRIORITY_POOL if not is_duplicate_topic(m[4], "", recent_20, past_urls)]
-        fran, up_title, rel_date, tmdb_fb, angle = random.choice(fresh_marvel or MARVEL_PRIORITY_POOL)
+        fran, up_title, rel_date, tmdb_fb, angle, canon_facts = random.choice(fresh_marvel or MARVEL_PRIORITY_POOL)
     else:
         # Slot A113 (1:13 AM IST): Strictly 0% Marvel
         non_marvel_cal = [
@@ -434,12 +503,13 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls):
                 tmdb_fb = up_title.split("(")[0].strip()
             u_match = next((u for u in universes if u["franchise"].lower() in fran.lower()), None)
             angle = (u_match or {}).get("theory_angle", "Hidden scene clues, canon lore details, and grounded theories")
+            canon_facts = _lookup_canon_facts(fran, up_title)
         else:
             fresh_non_marvel = [
                 nm for nm in NON_MARVEL_FALLBACK_POOL
                 if not is_duplicate_topic(nm[4], "", recent_20, past_urls)
             ]
-            fran, up_title, rel_date, tmdb_fb, angle = random.choice(fresh_non_marvel or NON_MARVEL_FALLBACK_POOL)
+            fran, up_title, rel_date, tmdb_fb, angle, canon_facts = random.choice(fresh_non_marvel or NON_MARVEL_FALLBACK_POOL)
 
     gnews_q = urllib.parse.quote(f"{up_title} OR {fran} easter egg OR scene breakdown OR theory OR trailer")
     gnews_items = _fetch_rss_items("Google News", f"https://news.google.com/rss/search?q={gnews_q}&hl=en-US&gl=US&ceid=US:en", limit=8)
@@ -472,6 +542,7 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls):
         "release_date": rel_date,
         "tmdb_fallback": tmdb_fb,
         "theory_angle": angle,
+        "canon_facts": canon_facts,
         "music_theme": detect_music_theme(fran, up_title),
         "live_clues": fresh_clues,
         "is_rumor": is_rumor,

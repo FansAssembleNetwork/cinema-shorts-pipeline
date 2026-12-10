@@ -4,9 +4,10 @@ import re
 import json
 import math
 import time
+import wave
+import struct
 import base64
 import random
-import urllib.parse
 import threading
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -21,14 +22,35 @@ TMDB_API_KEY = os.environ.get("TMDB_API_KEY", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 CF_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CF_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-HF_API_TOKEN = os.environ.get("HF_API_TOKEN", "").strip()
-POLLINATIONS_API_KEY = os.environ.get("POLLINATIONS_API_KEY", "").strip()
 
 HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
 
-_POLLINATIONS_LOCK = threading.Lock()
-_POLLINATIONS_NEXT_TS = 0.0
-_HF_SEM = threading.Semaphore(2)
+_YTDLP_LOCK = threading.Lock()
+
+_NSFW_SOFTEN_RE = re.compile(
+    r"\b(blood|bloody|gore|flesh|corpse|dead|death|kill|killing|murder|skin|bare|naked|nude|body|bodies|wound|scar|scars|torn|rip|ripping|demon|hell|weapon|gun|knife|stab|torture|violence|violent|sexy|cleavage|tight|anatomical|anatomically)\b",
+    flags=re.IGNORECASE,
+)
+
+# Replace text-prone props that trigger FLUX.1 Schnell into drawing garbled labels (e.g. "SYMOTA")
+_TEXT_PROP_RE = re.compile(
+    r"\b(vial|vials|bottle|bottles|jar|jars|flask|beaker|label|labels|labeled|screen|screens|monitor|monitors|sign|signs|billboard|book cover|newspaper|poster|posters|scroll|scrolls|rune|runes|glyph|glyphs)\b",
+    flags=re.IGNORECASE,
+)
+
+# Pairs that must never be separated across the two caption cards
+_STICKY_PAIRS = {
+    ("part", "2"), ("part", "1"), ("part", "3"),
+    ("earth", "616"), ("earth", "828"), ("earth", "10005"),
+    ("at", "6:16"), ("at", "1:13"), ("for", "part"),
+    ("doctor", "doom"), ("doctor", "strange"), ("tony", "stark"),
+    ("peter", "parker"), ("eddie", "brock"), ("iron", "man"),
+    ("paul", "atreides"), ("harry", "potter"), ("star", "wars"),
+    ("no", "way"), ("way", "home"), ("brand", "new"), ("new", "day"),
+    ("secret", "wars"), ("dark", "dimension"), ("hit", "like"),
+}
+
+_SOFT_BREAK_WORDS = {"and", "but", "or", "for", "with", "into", "from", "when", "while", "before", "after", "that", "who"}
 
 
 def _load_font(size):
@@ -84,21 +106,16 @@ def _frame_image_9x16(img_bytes, out_jpg):
 
 def _build_clean_ai_prompt(prompt_text, beat_idx=0):
     angles = ("dramatic close-up", "cinematic medium shot", "low-angle hero frame", "over-the-shoulder film still")
+    cleaned = _TEXT_PROP_RE.sub("glowing cosmic energy orb", prompt_text or "")
     return (
-        f"{prompt_text}. {angles[beat_idx % len(angles)]}, cinematic 35mm film still, dramatic rim lighting, "
+        f"{cleaned}. {angles[beat_idx % len(angles)]}, cinematic 35mm film still, dramatic rim lighting, "
         f"rich dark shadows, sharp focus on main subject, photorealistic cinema aesthetic, "
         f"strictly NO text, NO letters, NO carved runes, NO symbols, NO numbers, NO signs, NO watermark, NO movie poster."
     )[:1400]
 
 
-_NSFW_SOFTEN_RE = re.compile(
-    r"\b(blood|bloody|gore|flesh|corpse|dead|death|kill|killing|murder|skin|bare|naked|nude|body|bodies|wound|scar|scars|torn|rip|ripping|demon|hell|weapon|gun|knife|stab|torture|violence|violent|sexy|cleavage|tight|anatomical|anatomically)\b",
-    flags=re.IGNORECASE,
-)
-
-
 def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
-    """Tier 1: Cloudflare Workers AI FLUX.1 Schnell (4 steps ~= 172.8 Neurons/image) with 8007 NSFW safe retry."""
+    """Cloudflare Workers AI FLUX.1 Schnell (4 steps ~= 172.8 Neurons/image) with 8007 NSFW safe retry."""
     if (state and state.get("cf_blocked")) or not (CF_ACCOUNT_ID and CF_API_TOKEN):
         return False
     url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
@@ -106,8 +123,8 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
     prompts_to_try = [
         _build_clean_ai_prompt(sanitized, beat_idx),
         (
-            "Dramatic PG-13 sci-fi fantasy movie still, heroic silhouetted figure in futuristic armor standing "
-            "before a glowing cosmic portal and swirling energy clouds, cinematic 35mm lighting, moody shadows, "
+            "Dramatic PG-13 sci-fi fantasy movie still, heroic silhouetted figure in futuristic cloak standing "
+            "before a glowing cosmic portal and swirling nebula clouds, cinematic 35mm lighting, moody shadows, "
             "strictly NO text, NO letters, NO watermark."
         ),
     ]
@@ -125,7 +142,7 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
                 print("[CF FLUX QUOTA] HTTP 429; switching remaining AI beats to fallback.", flush=True)
                 return False
             if r.status_code == 400 and ("8007" in r.text or "NSFW" in r.text) and attempt == 0:
-                print(f"[CF FLUX NSFW RETRY] beat={beat_idx} triggered code 8007; retrying with safe cinematic prompt.", flush=True)
+                print(f"[CF FLUX NSFW RETRY] beat={beat_idx} triggered code 8007; retrying with safe prompt.", flush=True)
                 continue
             if r.status_code != 200:
                 print(f"[CF FLUX ERR] beat={beat_idx} HTTP {r.status_code}: {r.text[:140]}", flush=True)
@@ -139,88 +156,18 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
     return False
 
 
-def _generate_flux_huggingface(prompt_text, out_jpg, beat_idx=0, state=None):
-    """Tier 2: Hugging Face Inference Providers FLUX.1 Schnell (free tier via HF_API_TOKEN)."""
-    if (state and state.get("hf_blocked")) or not HF_API_TOKEN:
-        return False
-    url = "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
-    clean_prompt = _build_clean_ai_prompt(prompt_text, beat_idx)[:600]
-    for attempt in range(2):
-        try:
-            with _HF_SEM:
-                r = requests.post(
-                    url,
-                    headers={
-                        "Authorization": f"Bearer {HF_API_TOKEN}",
-                        "Content-Type": "application/json",
-                        "Accept": "image/jpeg",
-                    },
-                    json={"inputs": clean_prompt, "parameters": {"width": 768, "height": 1344, "num_inference_steps": 4}},
-                    timeout=(8, 35),
-                )
-            if r.status_code == 200 and len(r.content) > 20000 and r.headers.get("Content-Type", "").startswith("image/"):
-                return _frame_image_9x16(r.content, out_jpg)
-            if r.status_code in (401, 402, 403):
-                if state is not None:
-                    state["hf_blocked"] = True
-                print(f"[HF FLUX BLOCKED] HTTP {r.status_code}: {r.text[:140]}", flush=True)
-                return False
-            print(f"[HF FLUX RETRY {attempt+1}] beat={beat_idx} status={r.status_code}", flush=True)
-        except Exception as e:
-            print(f"[HF FLUX RETRY {attempt+1}] beat={beat_idx} err={str(e)[:120]}", flush=True)
-        time.sleep(2.5)
-    return False
-
-
-def _generate_pollinations_backup(prompt_text, out_jpg, beat_idx=0, state=None):
-    """Tier 3: Fail-fast Pollinations fallback (opens circuit immediately on 402 so Cloud Run never stalls)."""
-    global _POLLINATIONS_NEXT_TS
-    if state and state.get("pollinations_blocked"):
-        return False
-    clean_prompt = _build_clean_ai_prompt(prompt_text, beat_idx)[:380]
-    headers = dict(HTTP_HEADERS)
-    if POLLINATIONS_API_KEY:
-        headers["Authorization"] = f"Bearer {POLLINATIONS_API_KEY}"
-
-    for attempt in range(2):
-        if state and state.get("pollinations_blocked"):
-            return False
-        seed = random.randint(1000, 999999)
-        url = (
-            f"https://image.pollinations.ai/prompt/{urllib.parse.quote(clean_prompt)}"
-            f"?width=768&height=1344&model=sana&nologo=true&seed={seed}"
-        )
-        with _POLLINATIONS_LOCK:
-            if state and state.get("pollinations_blocked"):
-                return False
-            now = time.time()
-            if now < _POLLINATIONS_NEXT_TS:
-                time.sleep(min(6.0, _POLLINATIONS_NEXT_TS - now))
-            try:
-                r = requests.get(url, headers=headers, timeout=(6, 25))
-                if r.status_code == 200 and len(r.content) > 15000 and r.headers.get("Content-Type", "").startswith("image/"):
-                    _POLLINATIONS_NEXT_TS = time.time() + (1.0 if POLLINATIONS_API_KEY else 5.0)
-                    return _frame_image_9x16(r.content, out_jpg)
-                if r.status_code in (401, 402, 403):
-                    if state is not None:
-                        state["pollinations_blocked"] = True
-                    print(f"[POLLINATIONS CIRCUIT OPEN] beat={beat_idx} HTTP {r.status_code}; datacenter IP blocked.", flush=True)
-                    return False
-                _POLLINATIONS_NEXT_TS = time.time() + 4.0
-                print(f"[POLLINATIONS RETRY {attempt+1}] beat={beat_idx} status={r.status_code}", flush=True)
-            except Exception as e:
-                _POLLINATIONS_NEXT_TS = time.time() + 4.0
-                print(f"[POLLINATIONS RETRY {attempt+1}] beat={beat_idx} err={str(e)[:120]}", flush=True)
-    return False
-
-
 def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None):
+    """Hard 5-image cap per Short: 1 reserved for Hook (Beat 0), 1 for CTA Outro (last beat), 3 for body."""
     bucket = None
     if state is not None:
+        last_idx = state.get("last_idx", -1)
         with state["budget_lock"]:
             if beat_idx == 0 and state.get("hook_ai_left", 0) > 0:
                 state["hook_ai_left"] -= 1
                 bucket = "hook_ai_left"
+            elif beat_idx == last_idx and state.get("outro_ai_left", 0) > 0:
+                state["outro_ai_left"] -= 1
+                bucket = "outro_ai_left"
             elif state.get("body_ai_left", 0) > 0:
                 state["body_ai_left"] -= 1
                 bucket = "body_ai_left"
@@ -334,35 +281,45 @@ def _get_yt_cookies_path():
 
 
 def _resolve_ytdlp_stream_fast(target, state):
+    """Serialized, throttled yt-dlp resolver. Skips cleanly in 0ms when YT_COOKIES_B64 is not configured."""
     if state["ytdlp_blocked"]:
         return None, None
-    cmd = [
-        "yt-dlp", "--no-playlist", "--no-warnings", "--force-ipv4",
-        "--js-runtimes", "deno",
-        "--print", "id", "--print", "urls",
-        "-f", "best[height<=720][ext=mp4]/best[height<=720]",
-    ]
     ck = _get_yt_cookies_path()
-    if ck:
-        cmd.extend(["--cookies", ck])
-    cmd.append(target)
+    if not ck:
+        if not state.get("ytdlp_skip_logged"):
+            state["ytdlp_skip_logged"] = True
+            print("[YTDLP SKIP] YT_COOKIES_B64 not set; skipping YouTube clip fetch until cookies are added.", flush=True)
+        state["ytdlp_blocked"] = True
+        return None, None
 
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
-        lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
-        if len(lines) >= 2 and lines[1].startswith("http"):
-            return lines[0], lines[1]
-        err_snip = (proc.stderr or "").strip().replace("\n", " ")[:220]
-        print(f"[YTDLP CIRCUIT OPEN] target={target} err={err_snip}", flush=True)
-        state["ytdlp_blocked"] = True
-    except Exception as e:
-        print(f"[YTDLP CIRCUIT OPEN] timeout/exc: {e}", flush=True)
-        state["ytdlp_blocked"] = True
+    with _YTDLP_LOCK:
+        if state["ytdlp_blocked"] or state.get("yt_clips_left", 0) <= 0:
+            return None, None
+        cmd = [
+            "yt-dlp", "--no-playlist", "--no-warnings", "--force-ipv4",
+            "--js-runtimes", "deno",
+            "--sleep-requests", "1",
+            "--cookies", ck,
+            "--print", "id", "--print", "urls",
+            "-f", "best[height<=720][ext=mp4]/best[height<=720]",
+            target,
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=18)
+            lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+            if len(lines) >= 2 and lines[1].startswith("http"):
+                return lines[0], lines[1]
+            err_snip = (proc.stderr or "").strip().replace("\n", " ")[:220]
+            print(f"[YTDLP CIRCUIT OPEN] target={target} err={err_snip}", flush=True)
+            state["ytdlp_blocked"] = True
+        except Exception as e:
+            print(f"[YTDLP CIRCUIT OPEN] timeout/exc: {e}", flush=True)
+            state["ytdlp_blocked"] = True
     return None, None
 
 
 def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, narration, dur, out_mp4, work_dir, idx, claim_fn, state):
-    if state["ytdlp_blocked"]:
+    if state["ytdlp_blocked"] or state.get("yt_clips_left", 0) <= 0:
         return None, None
     target = f"ytsearch1:{scene_query}" if scene_query else (f"https://www.youtube.com/watch?v={yt_keys[0]}" if yt_keys else None)
     if not target:
@@ -419,6 +376,8 @@ def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, na
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=16
         )
         if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 35000:
+            with state["budget_lock"]:
+                state["yt_clips_left"] = max(0, state.get("yt_clips_left", 0) - 1)
             return out_mp4, chosen_key
     except Exception:
         pass
@@ -431,16 +390,20 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     expected = (beat.get("expected_subject") or beat.get("narration") or "").strip()
     ai_prompt = (beat.get("ai_scene_prompt") or expected).strip()
     out_jpg = os.path.join(work_dir, f"beat_{idx:02d}.jpg")
+    last_idx = state.get("last_idx", -1)
 
-    if vmode == "real_scene":
+    # Beat 0 (hook) and Final CTA Beat always prefer clean AI visuals (or moving clip on Beat 0)
+    if vmode == "real_scene" and idx != last_idx:
         assets = entity_cache.get(entity) or {"stills": [], "yt_keys": []}
+        resolved_ent = entity
         if not assets.get("stills") and state.get("fallback_entity"):
             assets = entity_cache.get(state["fallback_entity"]) or assets
+            resolved_ent = state["fallback_entity"]
 
-        if idx < 10 and not state["ytdlp_blocked"]:
+        if idx < 10 and not state["ytdlp_blocked"] and state.get("yt_clips_left", 0) > 0:
             clip_mp4 = os.path.join(work_dir, f"real_clip_{idx:02d}.mp4")
             mp4_p, mkey = _extract_unique_moving_scene_clip(
-                beat.get("scene_clip_query") or f"{entity} {expected} scene",
+                beat.get("scene_clip_query") or f"{resolved_ent} {expected} scene",
                 assets.get("yt_keys", []),
                 expected,
                 beat.get("narration", ""),
@@ -452,11 +415,11 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 state,
             )
             if mp4_p:
-                return idx, mp4_p, True, f"real_video:{entity}", mkey
+                return idx, mp4_p, True, f"real_video:{resolved_ent}", mkey
 
         stills = assets.get("stills", [])
         unused_stills = [u for u in stills if claim_fn(f"tmdb:{os.path.basename(u)}", dry_run=True)]
-        # Beat 0 (0-3s hook): never allow static TMDB backdrops when FLUX AI is available
+        # Beat 0 (0-3s hook): never use static TMDB backdrops when FLUX AI is available
         if unused_stills and (idx > 0 or state.get("cf_blocked")):
             cand_items = []
             for c_i, u in enumerate(unused_stills[:3]):
@@ -472,23 +435,22 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 best_i = None
                 if not state["vision_blocked"]:
                     best_i = _vision_pick_best_image([cp for _, cp in cand_items], expected, beat.get("narration", ""), state, min_score=6)
-                # If Vision had a 503 spike, use the beat's own exact movie/TV scene still (never generic Endgame)
                 if best_i is None and state["vision_blocked"]:
                     best_i = 0
                 if best_i is not None:
                     chosen_key, chosen_cp = cand_items[best_i]
                     if claim_fn(chosen_key, dry_run=False):
                         os.replace(chosen_cp, out_jpg)
-                        return idx, out_jpg, False, f"real_tmdb_still:{entity}", chosen_key
+                        return idx, out_jpg, False, f"real_tmdb_still:{resolved_ent}", chosen_key
 
     ai_tag = _generate_ai_scene(ai_prompt, out_jpg, beat_idx=idx, state=state)
     if ai_tag:
         tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_dynamic"
         return idx, out_jpg, False, tag, None
 
-    # Last zero-cost fallback: try unused TMDB stills from beat entity -> Short's released fallback -> other entities in this Short
+    # STRICT zero-cross-movie fallback: ONLY try this beat's own entity or the topic's released anchor (never unrelated movies!)
     cand_entities = []
-    for ent_name in [entity, state.get("fallback_entity", ""), *list(entity_cache.keys())]:
+    for ent_name in (entity, state.get("fallback_entity", "")):
         if ent_name and ent_name not in cand_entities:
             cand_entities.append(ent_name)
 
@@ -504,9 +466,11 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 except Exception:
                     continue
 
-    # Absolute safety net: reuse a released still from this Short's franchise rather than failing the upload
+    # Final safety net within the topic's own anchor only (never cross-movie)
     for ent_name in cand_entities:
-        for u in (entity_cache.get(ent_name) or {}).get("stills", [])[:2]:
+        stills_list = (entity_cache.get(ent_name) or {}).get("stills", [])
+        if stills_list:
+            u = stills_list[idx % len(stills_list)]
             try:
                 r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
                 if r.status_code == 200 and len(r.content) > 15000 and _frame_image_9x16(r.content, out_jpg):
@@ -515,9 +479,61 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 continue
 
     raise RuntimeError(
-        f"No visual available on beat {idx} (entity={entity!r}, cf_blocked={state.get('cf_blocked')}, "
-        f"hook_ai_left={state.get('hook_ai_left')}, body_ai_left={state.get('body_ai_left')}, loaded_entities={list(entity_cache.keys())})."
+        f"No visual available on beat {idx} (entity={entity!r}, fallback={state.get('fallback_entity')!r}, "
+        f"cf_blocked={state.get('cf_blocked')}, hook_ai_left={state.get('hook_ai_left')}, "
+        f"body_ai_left={state.get('body_ai_left')}, outro_ai_left={state.get('outro_ai_left')})."
     )
+
+
+def _clean_tok(w):
+    return re.sub(r"^[^a-z0-9:]+|[^a-z0-9:]+$", "", (w or "").lower())
+
+
+def _is_sticky_split(words, split_idx):
+    if split_idx <= 0 or split_idx >= len(words):
+        return False
+    a, b = _clean_tok(words[split_idx - 1]), _clean_tok(words[split_idx])
+    return (a, b) in _STICKY_PAIRS
+
+
+def _split_caption_chunks(text):
+    """Split a beat into 1 or 2 natural caption cards—prefers punctuation and never splits 'Part 2' or names."""
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    words = clean.split()
+    n = len(words)
+    if n <= 5:
+        return [clean] if clean else [""]
+
+    mid = n / 2.0
+    lo, hi = max(2, int(math.floor(n * 0.28))), min(n - 2, int(math.ceil(n * 0.72)))
+
+    # 1. Prefer splitting right after punctuation (, — – ? ! . :)
+    punct_cands = [
+        i for i in range(lo, hi + 1)
+        if re.search(r"[,—–?!.:]$", words[i - 1]) and not _is_sticky_split(words, i)
+    ]
+    if punct_cands:
+        best = min(punct_cands, key=lambda i: abs(i - mid))
+        return [" ".join(words[:best]), " ".join(words[best:])]
+
+    # 2. Next prefer splitting before a natural conjunction/preposition near midpoint
+    soft_lo, soft_hi = max(2, int(math.floor(n * 0.35))), min(n - 2, int(math.ceil(n * 0.65)))
+    soft_cands = [
+        i for i in range(soft_lo, soft_hi + 1)
+        if _clean_tok(words[i]) in _SOFT_BREAK_WORDS and not _is_sticky_split(words, i)
+    ]
+    if soft_cands:
+        best = min(soft_cands, key=lambda i: abs(i - mid))
+        return [" ".join(words[:best]), " ".join(words[best:])]
+
+    # 3. Balanced midpoint fallback respecting sticky pairs
+    best = (n + 1) // 2
+    if _is_sticky_split(words, best):
+        if best - 1 >= 2 and not _is_sticky_split(words, best - 1):
+            best -= 1
+        elif best + 1 <= n - 2 and not _is_sticky_split(words, best + 1):
+            best += 1
+    return [" ".join(words[:best]), " ".join(words[best:])]
 
 
 def _render_caption_png(text_chunk, out_png):
@@ -556,6 +572,217 @@ def _render_caption_png(text_chunk, out_png):
     ov.save(out_png)
 
 
+def _scale_alpha(img, factor):
+    if factor >= 0.999:
+        return img
+    if factor <= 0.01:
+        return Image.new("RGBA", img.size, (0, 0, 0, 0))
+    r, g, b, a = img.split()
+    a = a.point(lambda p: int(p * factor))
+    return Image.merge("RGBA", (r, g, b, a))
+
+
+def _draw_cursor(d, tip_x, tip_y, alpha=255):
+    """Draw a clean white mouse/tap cursor with dark outline pointing at (tip_x, tip_y)."""
+    pts = [
+        (tip_x, tip_y),
+        (tip_x, tip_y + 48),
+        (tip_x + 12, tip_y + 37),
+        (tip_x + 21, tip_y + 56),
+        (tip_x + 30, tip_y + 51),
+        (tip_x + 21, tip_y + 33),
+        (tip_x + 36, tip_y + 33),
+    ]
+    d.polygon(pts, fill=(255, 255, 255, alpha), outline=(15, 18, 25, alpha))
+
+
+def _render_cta_overlays(work_dir, dur, cta_fps=20):
+    """Render lightweight PNG sequences for the Like pointer (right rail) and Subscribe->Subscribed card (lower-center)."""
+    n_frames = max(1, int(math.ceil(dur * cta_fps)))
+    like_dir = os.path.join(work_dir, "cta_like")
+    sub_dir = os.path.join(work_dir, "cta_sub")
+    os.makedirs(like_dir, exist_ok=True)
+    os.makedirs(sub_dir, exist_ok=True)
+
+    f_like = _load_font(34)
+    f_sub = _load_font(42)
+
+    lw, lh = 340, 220
+    sw, sh = 680, 210
+    blank_like = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
+    blank_sub = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+
+    for i in range(n_frames):
+        t = i / float(cta_fps)
+        p = min(1.0, t / max(0.5, dur))
+
+        # --- 1. LIKE POINTER + TAP RIPPLE (First half of CTA beat, points at YouTube Like icon) ---
+        like_path = os.path.join(like_dir, f"f_{i:04d}.png")
+        if 0.03 <= p <= 0.54:
+            im = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            # Ease-out slide in from left
+            in_prog = min(1.0, (p - 0.03) / 0.12)
+            slide_x = int(-85 * ((1.0 - in_prog) ** 3))
+            # Nudge right during tap pulse (0.22..0.38)
+            nudge = 0
+            if 0.22 <= p <= 0.36:
+                tap_u = (p - 0.22) / 0.14
+                nudge = int(16 * math.sin(tap_u * math.pi))
+
+            # Expanding tap ripples right next to the Like button
+            if 0.23 <= p <= 0.44:
+                rip_u = (p - 0.23) / 0.21
+                for ring_off in (0.0, 0.28):
+                    ru = max(0.0, min(1.0, (rip_u - ring_off) / 0.72))
+                    if ru > 0.0:
+                        rad = int(14 + 44 * ru)
+                        ra = int(235 * (1.0 - ru))
+                        cx, cy = 304, 110
+                        d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=(255, 75, 90, ra), width=5)
+
+            # Pill + right-pointing arrow
+            px0, py0 = 36 + slide_x + nudge, 74
+            px1, py1 = 248 + slide_x + nudge, 146
+            d.rounded_rectangle([px0, py0, px1, py1], radius=36, fill=(18, 22, 34, 232), outline=(255, 65, 80, 245), width=4)
+            # Red circular pulse dot + "LIKE" label
+            d.ellipse([px0 + 18, py0 + 18, px0 + 54, py0 + 54], fill=(255, 45, 65, 255))
+            d.polygon([(px0 + 30, py0 + 27), (px0 + 46, py0 + 36), (px0 + 30, py0 + 45)], fill=(255, 255, 255, 255))
+            d.text((px0 + 68, py0 + 16), "LIKE", font=f_like, fill=(255, 255, 255, 255))
+            # Sharp glowing right-pointing arrow aimed at YouTube's Like icon
+            ax = px1 + 10
+            d.polygon([(ax, 84), (ax + 42, 110), (ax, 136), (ax + 10, 110)], fill=(255, 255, 255, 250), outline=(255, 55, 75, 255))
+
+            fade = 1.0
+            if p < 0.09:
+                fade = (p - 0.03) / 0.06
+            elif p > 0.45:
+                fade = max(0.0, (0.54 - p) / 0.09)
+            _scale_alpha(im, fade).save(like_path, compress_level=1)
+        else:
+            blank_like.save(like_path, compress_level=1)
+
+        # --- 2. SUBSCRIBE POPUP -> CLICK -> SUBSCRIBED + RINGING BELL (Second half of CTA beat) ---
+        sub_path = os.path.join(sub_dir, f"f_{i:04d}.png")
+        if p >= 0.42:
+            im = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+
+            in_u = min(1.0, (p - 0.42) / 0.12)
+            dy = int(72 * ((1.0 - in_u) ** 3))
+
+            clicked = p >= 0.68
+            pressing = 0.65 <= p <= 0.72
+            shrink = 6 if pressing else 0
+
+            bx0, by0 = 115 + shrink, 38 + dy + shrink // 2
+            bx1, by1 = 565 - shrink, 142 + dy - shrink // 2
+
+            # Soft shadow
+            d.rounded_rectangle([bx0 + 4, by0 + 8, bx1 + 4, by1 + 8], radius=50, fill=(0, 0, 0, 120))
+
+            if not clicked:
+                # Vibrant YouTube Red SUBSCRIBE pill
+                d.rounded_rectangle([bx0, by0, bx1, by1], radius=50, fill=(235, 24, 34, 250), outline=(255, 255, 255, 210), width=3)
+                txt = "SUBSCRIBE"
+                tb = d.textbbox((0, 0), txt, font=f_sub)
+                tw, th = tb[2] - tb[0], tb[3] - tb[1]
+                d.text(((bx0 + bx1 - tw) // 2, (by0 + by1 - th) // 2 - 6), txt, font=f_sub, fill=(255, 255, 255, 255))
+            else:
+                # Sleek dark SUBSCRIBED pill + ringing gold bell
+                d.rounded_rectangle([bx0, by0, bx1, by1], radius=50, fill=(36, 40, 50, 248), outline=(235, 240, 250, 235), width=3)
+                txt = "SUBSCRIBED"
+                tb = d.textbbox((0, 0), txt, font=f_sub)
+                tw, th = tb[2] - tb[0], tb[3] - tb[1]
+                d.text((bx0 + 44, (by0 + by1 - th) // 2 - 6), txt, font=f_sub, fill=(255, 255, 255, 255))
+
+                # Animated ringing bell icon on the right side of the pill
+                bell_cx = bx1 - 66
+                bell_cy = (by0 + by1) // 2
+                wiggle = int(4 * math.sin((p - 0.68) * 55.0)) if p < 0.90 else 0
+                bell_col = (255, 206, 56, 255)
+                # Bell dome + flare + clapper
+                d.ellipse([bell_cx - 16 + wiggle, bell_cy - 22, bell_cx + 16 + wiggle, bell_cy + 10], fill=bell_col)
+                d.rectangle([bell_cx - 18 + wiggle, bell_cy - 4, bell_cx + 18 + wiggle, bell_cy + 13], fill=bell_col)
+                d.rounded_rectangle([bell_cx - 24 + wiggle, bell_cy + 10, bell_cx + 24 + wiggle, bell_cy + 18], radius=4, fill=bell_col)
+                d.ellipse([bell_cx - 6, bell_cy + 17, bell_cx + 6, bell_cy + 27], fill=bell_col)
+                # Animated chime arcs
+                if 0.70 <= p <= 0.94:
+                    arc_a = int(245 * (1.0 - max(0.0, (p - 0.80) / 0.14)))
+                    d.arc([bell_cx - 34, bell_cy - 26, bell_cx + 34, bell_cy + 26], start=145, end=215, fill=(255, 224, 110, arc_a), width=4)
+                    d.arc([bell_cx - 34, bell_cy - 26, bell_cx + 34, bell_cy + 26], start=325, end=35, fill=(255, 224, 110, arc_a), width=4)
+
+            # Click ripple right at the click moment (0.66..0.82)
+            if 0.66 <= p <= 0.82:
+                ru = (p - 0.66) / 0.16
+                rad = int(12 + 46 * ru)
+                ra = int(240 * (1.0 - ru))
+                cx, cy = 365, 92 + dy
+                d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=(255, 255, 255, ra), width=5)
+
+            # Animated cursor gliding in to click SUBSCRIBE (0.50..0.84)
+            if 0.50 <= p <= 0.84:
+                move_u = min(1.0, (p - 0.50) / 0.15)
+                ease = 1.0 - ((1.0 - move_u) ** 3)
+                cur_x = int(565 - 200 * ease)
+                cur_y = int(175 - 83 * ease) + dy + (4 if pressing else 0)
+                c_alpha = 255 if p < 0.76 else int(255 * max(0.0, (0.84 - p) / 0.08))
+                _draw_cursor(d, cur_x, cur_y, alpha=c_alpha)
+
+            fade = min(1.0, (p - 0.42) / 0.07)
+            _scale_alpha(im, fade).save(sub_path, compress_level=1)
+        else:
+            blank_sub.save(sub_path, compress_level=1)
+
+    return os.path.join(like_dir, "f_%04d.png"), os.path.join(sub_dir, "f_%04d.png"), cta_fps
+
+
+def _write_cta_sfx_wavs(work_dir):
+    """Synthesize lightweight zero-dependency pop (Like) and click+chime (Subscribe) WAVs."""
+    sr = 44100
+    like_wav = os.path.join(work_dir, "sfx_like.wav")
+    sub_wav = os.path.join(work_dir, "sfx_sub.wav")
+
+    # 1. Soft tactile pop (0.12s)
+    n1 = int(sr * 0.12)
+    frames1 = bytearray()
+    for i in range(n1):
+        t = i / float(sr)
+        env = math.exp(-t * 34.0) * min(1.0, t / 0.004)
+        freq = 520.0 + 420.0 * math.exp(-t * 45.0)
+        val = int(max(-32767, min(32767, 15000 * env * math.sin(2.0 * math.pi * freq * t))))
+        frames1.extend(struct.pack("<h", val))
+    with wave.open(like_wav, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(bytes(frames1))
+
+    # 2. Crisp click + bright two-tone bell chime (0.50s)
+    n2 = int(sr * 0.50)
+    frames2 = bytearray()
+    for i in range(n2):
+        t = i / float(sr)
+        sig = 0.0
+        if t < 0.05:
+            sig += 0.55 * math.exp(-t * 65.0) * math.sin(2.0 * math.pi * 680.0 * t)
+        if t >= 0.03:
+            dt1 = t - 0.03
+            sig += 0.45 * math.exp(-dt1 * 9.5) * math.sin(2.0 * math.pi * 1046.5 * dt1)
+        if t >= 0.12:
+            dt2 = t - 0.12
+            sig += 0.50 * math.exp(-dt2 * 8.0) * math.sin(2.0 * math.pi * 1318.5 * dt2)
+        val = int(max(-32767, min(32767, 13000 * sig)))
+        frames2.extend(struct.pack("<h", val))
+    with wave.open(sub_wav, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(bytes(frames2))
+
+    return like_wav, sub_wav
+
+
 def _motion_expr(motion, nf):
     """Smooth 2x supersampled Ken Burns motion (2160x3840 -> 1080x1920)."""
     m = (motion or "zoom_in").lower()
@@ -573,8 +800,13 @@ def _motion_expr(motion, nf):
 def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_media_keys=None):
     t0 = time.time()
     beats = script.get("beats", [])
+    last_idx = len(beats) - 1
 
-    min_ai = min(5, max(1, math.ceil(len(beats) * 0.40)))
+    # Always reserve Beat 0 (hook) and Final CTA Beat for crisp AI visuals
+    if beats:
+        beats[-1]["visual_mode"] = "ai_scene"
+
+    min_ai = min(5, max(2, math.ceil(len(beats) * 0.40)))
     ai_indices = [i for i, b in enumerate(beats) if (b.get("visual_mode") or "").lower() == "ai_scene"]
     if len(ai_indices) < min_ai:
         for i in reversed(range(len(beats))):
@@ -587,6 +819,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     if fallback_entity:
         ent_set.add(fallback_entity)
     unique_entities = list(ent_set)
+
     entity_cache = {}
     with ThreadPoolExecutor(max_workers=6) as ex:
         futs = {ex.submit(_fetch_tmdb_assets_for_entity, ent): ent for ent in unique_entities}
@@ -596,7 +829,19 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     media_lock = threading.Lock()
     used_media = set(past_media_keys or [])
     newly_used_media = []
-    state = {"ytdlp_blocked": False, "vision_blocked": False, "cf_blocked": False, "hook_ai_left": 1, "body_ai_left": 4, "budget_lock": threading.Lock(), "fallback_entity": fallback_entity}
+    state = {
+        "ytdlp_blocked": False,
+        "ytdlp_skip_logged": False,
+        "yt_clips_left": 3,
+        "vision_blocked": False,
+        "cf_blocked": False,
+        "hook_ai_left": 1,
+        "body_ai_left": 3,
+        "outro_ai_left": 1,
+        "last_idx": last_idx,
+        "budget_lock": threading.Lock(),
+        "fallback_entity": fallback_entity,
+    }
 
     def claim_media(key, dry_run=False):
         if not key:
@@ -629,8 +874,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     seg_paths = []
     for idx, (b, dur, (media_path, is_video, _)) in enumerate(zip(beats, beat_durs, resolved)):
         seg_mp4 = os.path.join(work_dir, f"seg_{idx:02d}.mp4")
-        words = b["narration"].strip().split()
-        chunks = [" ".join(words)] if len(words) <= 5 else [" ".join(words[:(len(words)+1)//2]), " ".join(words[(len(words)+1)//2:])]
+        chunks = _split_caption_chunks(b["narration"])
 
         cap1 = os.path.join(work_dir, f"c_{idx}_1.png")
         _render_caption_png(chunks[0], cap1)
@@ -642,17 +886,28 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
         else:
             fc = [f"[0:v]{_motion_expr(b.get('motion'), nf)},format=rgba[base]"]
 
+        next_in = 2
         if len(chunks) == 2:
             cap2 = os.path.join(work_dir, f"c_{idx}_2.png")
             _render_caption_png(chunks[1], cap2)
             inputs.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", cap2])
-            ht = dur * 0.48
+            ht = dur * (len(chunks[0].split()) / float(max(1, len(chunks[0].split()) + len(chunks[1].split()))))
+            ht = max(dur * 0.35, min(dur * 0.65, ht))
             fc.append(f"[base][1:v]overlay=0:0:enable='lt(t,{ht:.3f})'[c1]")
             fc.append(f"[c1][2:v]overlay=0:0:enable='gte(t,{ht:.3f})'[c2]")
             curr = "c2"
+            next_in = 3
         else:
-            fc.append(f"[base][1:v]overlay=0:0[c1]")
+            fc.append("[base][1:v]overlay=0:0[c1]")
             curr = "c1"
+
+        # Add animated Like pointer + Subscribe->Subscribed popup on the final CTA beat
+        if idx == last_idx:
+            like_pat, sub_pat, cta_fps = _render_cta_overlays(work_dir, dur, cta_fps=20)
+            inputs.extend(["-framerate", str(cta_fps), "-i", like_pat, "-framerate", str(cta_fps), "-i", sub_pat])
+            fc.append(f"[{curr}][{next_in}:v]overlay=590:930:eof_action=pass[ct1]")
+            fc.append(f"[ct1][{next_in + 1}:v]overlay=200:1310:eof_action=pass[ct2]")
+            curr = "ct2"
 
         fc.append(f"[{curr}]format=yuv420p[vout]")
         subprocess.run([
@@ -668,10 +923,34 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
         for sp in seg_paths:
             vf.write(f"file '{sp}'\n")
 
-    subprocess.run([
-        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-i", mixed_m4a,
-        "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "copy", "-movflags", "+faststart", final_mp4
-    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Mix subtle Like pop + Subscribe chime SFX onto the final beat audio (safe fallback to copy)
+    sfx_ok = False
+    try:
+        like_wav, sub_wav = _write_cta_sfx_wavs(work_dir)
+        cta_start = sum(beat_durs[:-1]) if len(beat_durs) > 1 else 0.0
+        last_dur = beat_durs[-1] if beat_durs else 3.0
+        like_ms = max(0, int(round((cta_start + last_dur * 0.24) * 1000)))
+        sub_ms = max(0, int(round((cta_start + last_dur * 0.67) * 1000)))
+        afc = (
+            f"[2:a]aformat=channel_layouts=stereo,volume=0.28,adelay={like_ms}|{like_ms}[s1];"
+            f"[3:a]aformat=channel_layouts=stereo,volume=0.26,adelay={sub_ms}|{sub_ms}[s2];"
+            f"[1:a][s1][s2]amix=inputs=3:duration=first:dropout_transition=0:normalize=0[aout]"
+        )
+        subprocess.run([
+            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
+            "-i", mixed_m4a, "-i", like_wav, "-i", sub_wav,
+            "-filter_complex", afc, "-map", "0:v", "-map", "[aout]",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_mp4
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sfx_ok = True
+    except Exception as e:
+        print(f"[CTA SFX FALLBACK] Using original audio track: {e}", flush=True)
 
-    print(f"[TIMING] total_video_compose={time.time() - t0:.1f}s", flush=True)
+    if not sfx_ok:
+        subprocess.run([
+            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-i", mixed_m4a,
+            "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "copy", "-movflags", "+faststart", final_mp4
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    print(f"[TIMING] total_video_compose={time.time() - t0:.1f}s | cta_sfx={sfx_ok}", flush=True)
     return visual_report, real_pct, ai_pct, newly_used_media

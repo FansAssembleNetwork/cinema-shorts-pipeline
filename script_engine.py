@@ -106,7 +106,7 @@ def _call_groq_70b_json(prompt, temperature=0.70):
                 "max_tokens": 4096,
             }
             if g_model.startswith("openai/gpt-oss"):
-                payload["reasoning_effort"] = "low"
+                payload["reasoning_effort"] = "medium"
             r = requests.post(
                 "https://api.groq.com/openai/v1/chat/completions",
                 headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
@@ -227,26 +227,34 @@ def generate_validated_script(topic_packet, cfg, past_entries):
         for c in topic_packet.get("live_clues", [])
     ) or "Use real, verifiable canon movie/series scenes, post-credit scenes, and confirmed cast/release facts."
 
+    canon_facts = (topic_packet.get("canon_facts") or "").strip() or (
+        "Use ONLY verified scenes from already-released movies, episodes, or books. "
+        "Frame any prediction about unreleased projects clearly as a fan theory."
+    )
+
     if mode == "PART1_CLIFFHANGER":
         ending_rule = (
             "PART 1 CLIFFHANGER ARC:\n"
-            "- Beats 9-10 MUST deliver ONE real, mind-blowing payoff from the decoded clues.\n"
+            "- Beats 9-10 MUST deliver ONE sharp payoff from the decoded canon clues.\n"
             "- Beat 11 MUST freeze on ONE specific unanswered mystery question.\n"
             "- `cliffhanger_hook` MUST summarize that EXACT Beat 11 question verbatim so Part 2 resolves it.\n"
-            "- Beat 12 (Final CTA) MUST say: \"Drop your guess below and subscribe—Part 2 drops next at 6:16!\""
+            "- Beat 12 (Final CTA) MUST be tagged `visual_mode: \"ai_scene\"` and say EXACTLY: "
+            "\"Hit like, drop your guess, and subscribe for Part 2 at 6:16!\""
         )
     elif mode == "PART2_RESOLUTION":
         ending_rule = (
             f"PART 2 RESOLUTION (Resolves '{topic_packet.get('part1_title')}'):\n"
             f"- Beat 1 MUST open directly with: \"Remember that cliffhanger about {topic_packet.get('cliffhanger_hook')}?\"\n"
             f"- Deliver the full payoff using: {topic_packet.get('resolution_notes', '')}\n"
-            "- Final beat MUST say: \"Genius breakdown or total stretch? Comment below and subscribe for the next secret!\""
+            "- Final beat MUST be tagged `visual_mode: \"ai_scene\"` and say EXACTLY: "
+            "\"Hit like, comment your verdict, and subscribe for the next secret!\""
         )
     else:
         ending_rule = (
             "STANDALONE CURIOSITY ARC:\n"
             "- Decode 2 real, verifiable canon details from iconic scenes/post-credit moments, then escalate into a gripping theory.\n"
-            "- Final beat MUST say: \"Genius theory or total stretch? Comment your guess and subscribe for the next breakdown!\""
+            "- Final beat MUST be tagged `visual_mode: \"ai_scene\"` and say EXACTLY: "
+            "\"Hit like, comment your guess, and subscribe for the next breakdown!\""
         )
 
     base_prompt = f"""
@@ -261,6 +269,9 @@ FORMAT: {pillar}
 STORY MODE: {mode}
 KEY ANGLE: {topic_packet['theory_angle']}
 
+VERIFIED CANON FACT SHEET (ABSOLUTE TRUTH — NEVER CONTRADICT):
+{canon_facts}
+
 VERIFIED NEWS & RESEARCH:
 {clues_text}
 
@@ -268,28 +279,35 @@ ANTI-REPEAT BAN LIST (DO NOT REPEAT THESE PAST SHORTS):
 {avoid_titles}
 
 NARRATION & VISUAL RULES (STRICT):
-1. EXACTLY 11 OR 12 BEATS (Total **98 to 120 words** = 40 to 52 seconds, NEVER over 56 seconds!).
-   - Every beat MUST be **8 to 11 natural, grammatically complete spoken English words** (NEVER drop articles like "a", "an", or "the").
+1. EXACTLY 11 OR 12 BEATS (Total **98 to 122 words** = 40 to 52 seconds, NEVER over 56 seconds!).
+   - Every beat MUST be **8 to 12 natural, grammatically complete spoken English words** (NEVER drop "a", "an", or "the", and NEVER pad lines with awkward filler words like "tonight" or "forever").
    - Beat 1 MUST open with an irresistible curiosity question or paradox.
    - NO hollow cliches ("hangs in the balance", "remains a mystery", "battle rages on", "sinister plot unfolds").
    - Use `speaker: "NARRATOR"` for most beats and `speaker: "ALT"` for **1 sharp rhetorical question beat** mid-video (Beat 5 or 6).
 2. STRICT CANON ACCURACY & UNRELEASED-PROJECT GUARDRAIL:
-   - Distinguish ALREADY RELEASED movies/shows/books from UNRELEASED upcoming titles (e.g., Avengers: Doomsday, Dune: Part Three, Harry Potter HBO, The Batman Part II).
-   - NEVER pretend an unreleased movie or episode has already aired! NEVER invent fake "Episode 1" scenes, fake post-credit scenes, fake Latin phrases, or misattributed Easter eggs (e.g., do NOT claim the Darkhold appeared in Loki, or that Dumbledore has a portrait in Year 1).
-   - Anchor the first half ONLY in 100% real, verifiable canon from released films, shows, or source books—then frame what happens in the upcoming project clearly as a theory/speculation ("Could...", "What if...", "This theory suggests...").
-3. VISUAL HOOK + REAL SCENES + PHYSICAL AI PROMPTS:
-   - Beat 1 (opening hook) MUST be visually explosive: tag Beat 1 as `visual_mode: "ai_scene"` unless referencing a famous moving released scene clip.
-   - Whenever a beat references a famous ALREADY RELEASED scene or post-credit scene, tag `visual_mode: "real_scene"`, set `beat_tmdb_title` to that exact ALREADY RELEASED title, and write a clean YouTube search string in `scene_clip_query`.
-   - For ANY unfilmed scene, hypothetical twist, or Beat 12 (outro CTA), tag `visual_mode: "ai_scene"`. Tag 5 beats as `ai_scene` and 6-7 beats as `real_scene`.
-   - PHYSICAL APPEARANCE RULE: AI image generators do NOT reliably know character names alone. In EVERY `ai_scene_prompt`, explicitly describe physical traits, clothing, species, colors, and setting (e.g., "muscular blue-furred mutant scientist wearing round glasses and a white lab coat" instead of just "Beast"; "Black woman in a white-and-black tactical space suit with glowing blue energy" instead of "Monica"; "colossal eyeless tooth-ringed desert sandworm bursting from sand with NO legs" instead of "sandworm").
-   - STRICT ZERO-TEXT / ZERO-RUNE BAN: NEVER ask for text, letters, carved words, glowing runes, book titles, maps with labels, neon signs, logos, or "Part 2" graphics in `ai_scene_prompt`. Beat 12 (CTA) MUST depict a moody, atmospheric, text-free cinematic scene (e.g., silhouetted figure overlooking a glowing horizon or starry cosmos).
+   - Obey the VERIFIED CANON FACT SHEET above word-for-word.
+   - NEVER confuse a movie title with a character name (e.g., "Avengers: Doomsday" is a movie title—the villain is Doctor Doom, NEVER "Doomsday").
+   - NEVER invent fake aired scenes, fake "Episode 1" quotes, or fake post-credit scenes for unreleased titles. Anchor Beats 1-6 in real released canon, then frame upcoming twists clearly as speculation ("Could...", "What if...", "This theory suggests...").
+3. VISUAL HOOK + STRICTLY MATCHED REAL SCENES + PHYSICAL AI PROMPTS:
+   - Beat 1 (opening hook) and the Final CTA Beat MUST both be tagged `visual_mode: "ai_scene"`.
+   - Tag **5 beats** total as `visual_mode: "ai_scene"` (Beat 1, Final CTA Beat, plus 3 unfilmed/key twist beats) and the remaining 6-7 beats as `visual_mode: "real_scene"`.
+   - For EVERY `"real_scene"` beat, set `beat_tmdb_title` to ONE of the 1-2 ALREADY RELEASED movies/shows directly relevant to this topic (NEVER pick random unrelated MCU movies like Thor or Loki if this Short is about Venom/Spider-Man!).
+   - CHARACTER VISUAL CHEAT SHEET (ALWAYS spell out physical look in `ai_scene_prompt`—never rely on names alone):
+     * Doctor Doom: menacing figure in a tattered dark emerald hooded cloak and forged brushed silver iron mask with glowing green energy.
+     * Beast (Hank McCoy): muscular blue-furred mutant scientist wearing round spectacles and a crisp white medical lab coat.
+     * Monica Rambeau: Black woman astronaut in a sleek white-and-black cosmic tactical suit surrounded by glowing blue-white energy.
+     * Eddie Brock: rugged bearded man in a worn dark leather jacket at a dimly lit wooden beach bar.
+     * Spider-Man / Symbiote: red-and-blue webbed superhero suit with glossy living black alien tendrils creeping across the fabric.
+     * Paul Atreides: pale intense young man with glowing ice-blue eyes in a dark desert stillsuit.
+     * Sandworm: colossal eyeless ring-toothed desert worm erupting from dunes with NO legs and NO cobra hood.
+   - STRICT BAN ON TEXT-PRONE OBJECTS: NEVER put vials, bottles, jars, labels, screens, monitors, signs, book covers, scrolls, maps with words, or "Part 2" graphics in `ai_scene_prompt` (they cause garbled AI letters). For Beat 12 (Final CTA), describe a clean, dark, moody, wide atmospheric sci-fi/cinema backdrop with empty lower-center and right-edge space so the Like and Subscribe animations pop cleanly.
 4. Output a 3-6 word `music_search_query` matching this franchise's iconic sound.
 5. {ending_rule}
 
 Return STRICT JSON:
 {{
   "title": "High-curiosity, unique title under 62 chars with 1 emoji ending in #Shorts",
-  "description": "2-sentence curiosity summary + 'New breakdowns & theories drop daily at 6:16 PM & 1:13 AM IST 👀' + 'Images & metadata via TMDB.' + 4-5 targeted hashtags",
+  "description": "2-sentence curiosity summary + 'New VerseWatch breakdowns drop daily at 6:16 PM & 1:13 AM IST 👀' + 'Images & metadata via TMDB.' + 4-5 targeted hashtags",
   "franchise": "{topic_packet['franchise']}",
   "tmdb_search_title": "{topic_packet.get('tmdb_fallback', topic_packet['upcoming_title'])}",
   "music_search_query": "Exact 3-6 word soundtrack/theme query",
