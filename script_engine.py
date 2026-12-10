@@ -28,6 +28,12 @@ BANNED_CLICHES = (
     "dark energy signature",
     "answer remains",
     "fate of the multiverse",
+    "this speculation suggests",
+    "theories suggest",
+    "it is worth noting",
+    "beyond any repair",
+    "remarkably",
+    "delve into",
 )
 
 
@@ -46,15 +52,15 @@ def _validate_script_quality(script):
     if not isinstance(script, dict):
         return False, "Output is not a JSON object"
     beats = script.get("beats") or []
-    if len(beats) < 10 or len(beats) > 13:
-        return False, f"Got {len(beats)} beats (need 11-12 so video runs 40-54 seconds)"
+    if len(beats) < 9 or len(beats) > 12:
+        return False, f"Got {len(beats)} beats (need 10-11 so video runs 38-46 seconds)"
 
     narration_lines = [(b.get("narration") or "").strip() for b in beats]
     full_text = " ".join(narration_lines).lower()
     total_words = sum(len(ln.split()) for ln in narration_lines)
 
-    if total_words < 90 or total_words > 145:
-        return False, f"Word count {total_words} out of range (need 98-135 words for 40-54s Short)"
+    if total_words < 82 or total_words > 124:
+        return False, f"Word count {total_words} out of range (need 90-114 words for 38-46s Short)"
 
     short_beats = sum(1 for ln in narration_lines if len(ln.split()) < 6)
     if short_beats > 3:
@@ -66,7 +72,7 @@ def _validate_script_quality(script):
 
     found_cliches = [c for c in BANNED_CLICHES if c in full_text]
     if found_cliches:
-        return False, f"Contains hollow trailer cliches: {', '.join(found_cliches)}"
+        return False, f"Contains stiff or cliche phrases: {', '.join(found_cliches)}"
 
     return True, "ok"
 
@@ -80,18 +86,37 @@ def _score_script_candidate(script):
         return -1
     words = sum(len((b.get("narration") or "").split()) for b in beats)
     score = 0
-    if 10 <= n <= 13:
-        score += 100
+    if 10 <= n <= 11:
+        score += 110
+    elif 9 <= n <= 12:
+        score += 95
     else:
         score += n * 5
-    if 90 <= words <= 145:
-        score += 50
-    elif 80 <= words <= 160:
-        score += 25
+    if 88 <= words <= 118:
+        score += 55
+    elif 80 <= words <= 130:
+        score += 30
     last_line = (beats[-1].get("narration") or "").lower()
     if any(k in last_line for k in ("like", "subscribe", "comment", "guess")):
         score += 30
     return score
+
+
+def _sanitize_script_text(script):
+    if not isinstance(script, dict):
+        return _sanitize_script_text(script)
+    if script.get("title"):
+        script["title"] = re.sub(r"\?{2,}", "?", re.sub(r"!{2,}", "!", str(script["title"]))).strip()
+    if script.get("cliffhanger_hook"):
+        script["cliffhanger_hook"] = str(script["cliffhanger_hook"]).strip().rstrip("?!.")
+    for b in script.get("beats") or []:
+        if b.get("narration"):
+            txt = str(b["narration"])
+            txt = re.sub(r"\?{2,}", "?", txt)
+            txt = re.sub(r"!{2,}", "!", txt)
+            txt = re.sub(r"\s+", " ", txt).strip()
+            b["narration"] = txt
+    return script
 
 
 def _call_gemini_rest_json(model_id, prompt, temperature=0.68):
@@ -145,7 +170,7 @@ def _call_groq_70b_json(prompt, temperature=0.70):
                 continue
             text = r.json()["choices"][0]["message"]["content"]
             parsed = _parse_json_safe(text)
-            if isinstance(parsed, dict) and len(parsed.get("beats") or []) >= 10:
+            if isinstance(parsed, dict) and len(parsed.get("beats") or []) >= 9:
                 print(f"[SCRIPT FALLBACK] Generated via Groq {g_model}", flush=True)
                 return parsed
             last_err = f"Groq {g_model}: missing beats"
@@ -259,7 +284,7 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
     except Exception as cf_err:
         tried_errors.append(str(cf_err))
 
-    if best_candidate and len(best_candidate.get("beats") or []) >= 10:
+    if best_candidate and len(best_candidate.get("beats") or []) >= 9:
         print(f"[SCRIPT BEST FALLBACK] Using highest-scoring valid-length draft (score={best_score}, beats={len(best_candidate['beats'])})", flush=True)
         return best_candidate
     raise RuntimeError("All LLM providers failed to produce a 10+ beat script -> " + " | ".join(tried_errors))
@@ -281,19 +306,23 @@ def generate_validated_script(topic_packet, cfg, past_entries):
         "Frame any prediction about unreleased projects clearly as a fan theory."
     )
 
+    hook_clean = (topic_packet.get("cliffhanger_hook") or "").strip().rstrip("?!.")
+
     if mode == "PART1_CLIFFHANGER":
         ending_rule = (
             "PART 1 CLIFFHANGER ARC:\n"
-            "- Beats 9-10 MUST deliver ONE sharp payoff from the decoded canon clues.\n"
-            "- Beat 11 MUST freeze on ONE specific unanswered mystery question.\n"
-            "- `cliffhanger_hook` MUST summarize that EXACT Beat 11 question verbatim so Part 2 resolves it.\n"
-            "- Beat 12 (Final CTA) MUST be tagged `visual_mode: \"ai_scene\"` and say EXACTLY: "
+            "- Beats 8-9 MUST deliver ONE sharp payoff from the decoded canon clues.\n"
+            "- Second-to-last beat MUST freeze on ONE specific unanswered mystery question.\n"
+            "- `cliffhanger_hook` MUST be a concise 6-10 word noun/question phrase (NO trailing question mark).\n"
+            "- Final beat (CTA) MUST be tagged `visual_mode: \"ai_scene\"` and say EXACTLY: "
             "\"Hit like, drop your guess, and subscribe for Part 2 at 6:16!\""
         )
     elif mode == "PART2_RESOLUTION":
         ending_rule = (
             f"PART 2 RESOLUTION (Resolves '{topic_packet.get('part1_title')}'):\n"
-            f"- Beat 1 MUST open directly with: \"Remember that cliffhanger about {topic_packet.get('cliffhanger_hook')}?\"\n"
+            f"- Beat 1 MUST be a standalone viral hook that works even for new viewers who missed Part 1 — "
+            f"NEVER say 'Remember that cliffhanger'. Instead open punchily about '{hook_clean}' (e.g., "
+            f"'Everyone missed who secretly holds the real answer—here is the Part 2 reveal.').\n"
             f"- Deliver the full payoff using: {topic_packet.get('resolution_notes', '')}\n"
             "- Final beat MUST be tagged `visual_mode: \"ai_scene\"` and say EXACTLY: "
             "\"Hit like, comment your verdict, and subscribe for the next secret!\""
@@ -328,28 +357,33 @@ ANTI-REPEAT BAN LIST (DO NOT REPEAT THESE PAST SHORTS):
 {avoid_titles}
 
 NARRATION & VISUAL RULES (STRICT):
-1. EXACTLY 11 OR 12 BEATS (Total **98 to 122 words** = 40 to 52 seconds, NEVER over 56 seconds!).
-   - Every beat MUST be **8 to 12 natural, grammatically complete spoken English words** (NEVER drop "a", "an", or "the", and NEVER pad lines with awkward filler words like "tonight" or "forever").
-   - Beat 1 MUST open with an irresistible curiosity question or paradox.
-   - NO hollow cliches ("hangs in the balance", "remains a mystery", "battle rages on", "sinister plot unfolds").
-   - Use `speaker: "NARRATOR"` for most beats and `speaker: "ALT"` for **1 sharp rhetorical question beat** mid-video (Beat 5 or 6).
+1. EXACTLY 10 OR 11 BEATS (Total **90 to 112 words** = 38 to 46 seconds — punchy, zero fluff!).
+   - Every beat MUST be **8 to 10 crisp, natural spoken English words** (NEVER drop "a", "an", or "the").
+   - Sound like a sharp human movie-breakdown creator, NEVER an essay. BANNED phrases: "this speculation suggests", "theories suggest", "remarkably", "beyond any repair", "hangs in the balance", "remains a mystery", "battle rages on".
+   - Beat 1 MUST hook a cold scroller in 2 seconds with a bold paradox or twist. NEVER use double punctuation like "??".
+   - Use `speaker: "NARRATOR"` for most beats and `speaker: "ALT"` for **1 sharp rhetorical question beat** mid-video (Beat 4 or 5).
 2. STRICT CANON ACCURACY & UNRELEASED-PROJECT GUARDRAIL:
-   - Obey the VERIFIED CANON FACT SHEET above word-for-word.
+   - Obey the VERIFIED CANON FACT SHEET word-for-word.
    - NEVER confuse a movie title with a character name (e.g., "Avengers: Doomsday" is a movie title—the villain is Doctor Doom, NEVER "Doomsday").
-   - NEVER invent fake aired scenes, fake "Episode 1" quotes, or fake post-credit scenes for unreleased titles. Anchor Beats 1-6 in real released canon, then frame upcoming twists clearly as speculation ("Could...", "What if...", "This theory suggests...").
-3. VISUAL HOOK + STRICTLY MATCHED REAL SCENES + PHYSICAL AI PROMPTS:
-   - Beat 1 (opening hook) and the Final CTA Beat MUST both be tagged `visual_mode: "ai_scene"`.
-   - Tag **5 beats** total as `visual_mode: "ai_scene"` (Beat 1, Final CTA Beat, plus 3 unfilmed/key twist beats) and the remaining 6-7 beats as `visual_mode: "real_scene"`.
-   - For EVERY `"real_scene"` beat, set `beat_tmdb_title` to ONE of the 1-2 ALREADY RELEASED movies/shows directly relevant to this topic (NEVER pick random unrelated MCU movies like Thor or Loki if this Short is about Venom/Spider-Man!).
-   - CHARACTER VISUAL CHEAT SHEET (ALWAYS spell out physical look in `ai_scene_prompt`—never rely on names alone):
-     * Doctor Doom: menacing figure in a tattered dark emerald hooded cloak and forged brushed silver iron mask with glowing green energy.
-     * Beast (Hank McCoy): muscular blue-furred mutant scientist wearing round spectacles and a crisp white medical lab coat.
-     * Monica Rambeau: Black woman astronaut in a sleek white-and-black cosmic tactical suit surrounded by glowing blue-white energy.
-     * Eddie Brock: rugged bearded man in a worn dark leather jacket at a dimly lit wooden beach bar.
-     * Spider-Man / Symbiote: red-and-blue webbed superhero suit with glossy living black alien tendrils creeping across the fabric.
-     * Paul Atreides: pale intense young man with glowing ice-blue eyes in a dark desert stillsuit.
-     * Sandworm: colossal eyeless ring-toothed desert worm erupting from dunes with NO legs and NO cobra hood.
-   - STRICT BAN ON TEXT-PRONE OBJECTS: NEVER put vials, bottles, jars, labels, screens, monitors, signs, book covers, scrolls, maps with words, or "Part 2" graphics in `ai_scene_prompt` (they cause garbled AI letters). For Beat 12 (Final CTA), describe a clean, dark, moody, wide atmospheric sci-fi/cinema backdrop with empty lower-center and right-edge space so the Like and Subscribe animations pop cleanly.
+   - Anchor Beats 1-5 in real released canon, then pivot naturally into the theory ("Wait—what if...", "Here is the wild twist..."). NEVER invent fake aired scenes for unreleased titles.
+3. REAL MOVING CLIPS + PHOTOREALISTIC LIVE-ACTION AI FRAMES:
+   - Tag **6 beats** as `visual_mode: "real_scene"` whenever referencing iconic ALREADY RELEASED movie/TV scenes (write a very specific, popular YouTube clip query in `scene_clip_query`, e.g., `"Deadpool and Wolverine Paradox Anchor Being scene"` or `"The Marvels post credit scene Beast"`).
+   - Tag **4-5 beats** as `visual_mode: "ai_scene"` for unfilmed scenes, hypothetical twists, and the Final CTA beat.
+   - For EVERY `"real_scene"` beat, set `beat_tmdb_title` strictly to the 1-2 ALREADY RELEASED titles matching this topic.
+   - LIVE-ACTION CHARACTER REPLICATION GUIDE (Write every `ai_scene_prompt` like a real live-action film production still — specify camera lens, practical light source, authentic costume materials, weathered textures, hair, and facial build; NEVER write "3D render", "digital art", "neon", "concept art", or "glowing cartoon aura"):
+     * Doctor Doom: menacing live-action villain in a battle-scarred riveted brushed-steel faceplate with shadowed eye slits, heavy rough-woven dark forest-green hooded wool cloak over gunmetal plate armor, brass cloak clasps, overcast misty stone fortress lighting.
+     * Wanda Maximoff / Scarlet Witch: pale woman with windswept auburn waves, weathered dark crimson leather corset and tattered burgundy wool coat, forged dark-red metallic crown headpiece, subtle translucent crimson energy wisps around fingertips, moody dim interior film lighting, natural skin texture.
+     * Deadpool: scuffed matte red-and-black paneled leather tactical suit with fine black stitching, expressive white eye lenses, twin katana hilts strapped behind shoulders, realistic dusty daylight cinema lighting.
+     * Wolverine / Logan: grizzled man in his late 40s with messy dark hair and thick mutton-chop beard, battle-worn matte yellow-and-navy paneled tactical suit, scratched brushed-steel claws, gritty natural cinema lighting.
+     * Spider-Man / Symbiote: finely textured red-and-navy woven fabric suit with raised matte black webbing, realistic glossy black organic liquid symbiote creeping across the shoulder under wet sodium-vapor city streetlight at night.
+     * Beast (Hank McCoy): muscular scientist covered in dense dark indigo-blue fur wearing thin round wire spectacles and a crisp white cotton medical lab coat over a dark navy knit shirt, cool clinical hospital fluorescent lighting.
+     * Monica Rambeau: Black woman with natural dark curls wearing a fitted white-and-black woven tactical flight suit in a metallic white medical bay, realistic soft clinical lighting.
+     * Loki: lean pale man with windswept shoulder-length black hair in weathered dark-emerald woven linen robes and aged gold clasps, grasping luminous emerald-gold timeline strands in deep atmospheric cosmic shadow.
+     * Eddie Brock: rugged bearded man in his 40s wearing a worn brown leather jacket over a faded grey tee seated at a dimly lit wooden Mexican beach bar with warm amber tungsten lamps.
+     * Paul Atreides: pale intense young man with tousled dark hair and vivid ice-blue eyes in a dusty matte charcoal Fremen stillsuit with nose-tube harness under harsh natural desert sun.
+     * Sandworm: colossal eyeless ring-toothed desert worm erupting from sunlit Arrakis sand dunes, raw tan leathery segmented hide, thick airborne dust haze, NO legs, NO cobra hood.
+   - STRICT BAN ON TEXT-PRONE PROPS: NEVER include vials, bottles, jars, labels, screens, signs, books, scrolls, runes, or text graphics in `ai_scene_prompt`.
+   - FINAL CTA BEAT BACKDROP: Describe a rich, atmospheric wide live-action cinematic movie frame matching this franchise (e.g., silhouetted hero facing a swirling golden-crimson multiverse rift with volumetric light rays from above) — NEVER a plain empty black screen.
 4. Output a 3-6 word `music_search_query` matching this franchise's iconic sound.
 5. {ending_rule}
 

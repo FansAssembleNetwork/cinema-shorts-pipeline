@@ -32,9 +32,15 @@ _NSFW_SOFTEN_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
-# Replace text-prone props that trigger FLUX.1 Schnell into drawing garbled labels (e.g. "SYMOTA")
+# Replace text-prone props that trigger FLUX into drawing garbled labels
 _TEXT_PROP_RE = re.compile(
     r"\b(vial|vials|bottle|bottles|jar|jars|flask|beaker|label|labels|labeled|screen|screens|monitor|monitors|sign|signs|billboard|book cover|newspaper|poster|posters|scroll|scrolls|rune|runes|glyph|glyphs)\b",
+    flags=re.IGNORECASE,
+)
+
+# Strip artificial CGI/illustration buzzwords that make FLUX look plastic
+_CGI_BUZZ_RE = re.compile(
+    r"\b(3d render|cgi|digital art|concept art|illustration|illustrative|neon glow|cyberpunk|unreal engine|octane render|hyperrealistic art|cartoon|anime style)\b",
     flags=re.IGNORECASE,
 )
 
@@ -48,9 +54,22 @@ _STICKY_PAIRS = {
     ("paul", "atreides"), ("harry", "potter"), ("star", "wars"),
     ("no", "way"), ("way", "home"), ("brand", "new"), ("new", "day"),
     ("secret", "wars"), ("dark", "dimension"), ("hit", "like"),
+    ("anchor", "being"), ("wanda", "maximoff"), ("scarlet", "witch"),
 }
 
 _SOFT_BREAK_WORDS = {"and", "but", "or", "for", "with", "into", "from", "when", "while", "before", "after", "that", "who"}
+
+# High-impact words highlighted in cinematic gold on mobile captions
+_HIGHLIGHT_WORDS = {
+    "doom", "doomsday", "wanda", "maximoff", "scarlet", "witch", "loki", "tony", "stark",
+    "strange", "spider-man", "peter", "parker", "venom", "symbiote", "eddie", "deadpool",
+    "wolverine", "logan", "beast", "monica", "binary", "clea", "sentry", "void", "galactus",
+    "thanos", "paradox", "anchor", "multiverse", "incursion", "battleworld", "yggdrasil",
+    "earth-616", "616", "6:16", "1:13", "828", "10005", "paul", "atreides", "dune", "arrakis",
+    "hogwarts", "dumbledore", "batman", "gotham", "grogu", "mandalore", "vecna", "hawkins",
+    "secret", "hidden", "truth", "twist", "reveal", "proof", "real", "true", "never",
+    "part", "2", "like", "subscribe", "comment",
+}
 
 
 def _load_font(size):
@@ -95,37 +114,47 @@ def _frame_image_9x16(img_bytes, out_jpg):
         bg = ImageEnhance.Brightness(bg.filter(ImageFilter.GaussianBlur(radius=30))).enhance(0.42)
         fg_w = OVERSCAN_W
         fg_h = min(int(OVERSCAN_H * 0.66), int(fg_w * (h / float(w))))
-        fg = ImageEnhance.Contrast(ImageOps.fit(src, (fg_w, fg_h), method=Image.Resampling.LANCZOS)).enhance(1.08)
+        fg = ImageEnhance.Contrast(ImageOps.fit(src, (fg_w, fg_h), method=Image.Resampling.LANCZOS)).enhance(1.06)
         bg.paste(fg, (0, (OVERSCAN_H - fg_h) // 2 + 30))
         final_im = bg
     else:
-        final_im = ImageEnhance.Contrast(ImageOps.fit(src, (OVERSCAN_W, OVERSCAN_H), method=Image.Resampling.LANCZOS)).enhance(1.06)
+        final_im = ImageEnhance.Contrast(ImageOps.fit(src, (OVERSCAN_W, OVERSCAN_H), method=Image.Resampling.LANCZOS)).enhance(1.05)
     final_im.save(out_jpg, format="JPEG", quality=92)
     return True
 
 
 def _build_clean_ai_prompt(prompt_text, beat_idx=0):
-    angles = ("dramatic close-up", "cinematic medium shot", "low-angle hero frame", "over-the-shoulder film still")
-    cleaned = _TEXT_PROP_RE.sub("glowing cosmic energy orb", prompt_text or "")
+    """Build a raw, live-action 35mm movie-frame prompt that avoids artificial CGI sheen."""
+    lenses = (
+        "medium close-up on 50mm anamorphic cinema lens",
+        "candid dramatic medium shot on 35mm cinema lens",
+        "low-angle wide theatrical frame on 40mm anamorphic lens",
+        "over-the-shoulder live-action film frame on 85mm lens",
+    )
+    cleaned = _TEXT_PROP_RE.sub("luminous energy", prompt_text or "")
+    cleaned = _CGI_BUZZ_RE.sub("live-action cinema", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().rstrip(".")
     return (
-        f"{cleaned}. {angles[beat_idx % len(angles)]}, cinematic 35mm film still, dramatic rim lighting, "
-        f"rich dark shadows, sharp focus on main subject, photorealistic cinema aesthetic, "
-        f"strictly NO text, NO letters, NO carved runes, NO symbols, NO numbers, NO signs, NO watermark, NO movie poster."
-    )[:1400]
+        f"Authentic unedited live-action feature film screencap: {cleaned}. "
+        f"{lenses[beat_idx % len(lenses)]}, shot on ARRI Alexa 65, authentic 35mm Kodak film grain, "
+        f"natural realistic fabric weave and weathered costume materials, realistic practical on-set lighting, "
+        f"natural depth of field, subtle theatrical color grading, genuine movie still frame, "
+        f"strictly NO text, NO letters, NO runes, NO watermark, NO cartoon, NO plastic CGI sheen, NO movie poster."
+    )[:1450]
 
 
 def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
-    """Cloudflare Workers AI FLUX.1 Schnell (4 steps ~= 172.8 Neurons/image) with 8007 NSFW safe retry."""
+    """Cloudflare Workers AI FLUX.1 Schnell (6 steps ~= 249.6 Neurons/image -> crisp faces/costumes, <25% daily free cap)."""
     if (state and state.get("cf_blocked")) or not (CF_ACCOUNT_ID and CF_API_TOKEN):
         return False
     url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
-    sanitized = _NSFW_SOFTEN_RE.sub("shadowy", prompt_text or "")
+    sanitized = _NSFW_SOFTEN_RE.sub("weathered", prompt_text or "")
     prompts_to_try = [
         _build_clean_ai_prompt(sanitized, beat_idx),
         (
-            "Dramatic PG-13 sci-fi fantasy movie still, heroic silhouetted figure in futuristic cloak standing "
-            "before a glowing cosmic portal and swirling nebula clouds, cinematic 35mm lighting, moody shadows, "
-            "strictly NO text, NO letters, NO watermark."
+            "Authentic live-action sci-fi feature film screencap, silhouetted figure in dark heavy woven cloak "
+            "facing a massive atmospheric golden-crimson sky rift with volumetric light rays through storm clouds, "
+            "shot on ARRI Alexa 65 anamorphic lens, 35mm film grain, practical cinema lighting, strictly NO text, NO watermark."
         ),
     ]
     for attempt, p_txt in enumerate(prompts_to_try):
@@ -133,8 +162,8 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
             r = requests.post(
                 url,
                 headers={"Authorization": f"Bearer {CF_API_TOKEN}", "Content-Type": "application/json"},
-                json={"prompt": p_txt, "steps": 4},
-                timeout=(5, 20),
+                json={"prompt": p_txt, "steps": 6},
+                timeout=(5, 25),
             )
             if r.status_code == 429:
                 if state is not None:
@@ -142,7 +171,7 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
                 print("[CF FLUX QUOTA] HTTP 429; switching remaining AI beats to fallback.", flush=True)
                 return False
             if r.status_code == 400 and ("8007" in r.text or "NSFW" in r.text) and attempt == 0:
-                print(f"[CF FLUX NSFW RETRY] beat={beat_idx} triggered code 8007; retrying with safe prompt.", flush=True)
+                print(f"[CF FLUX NSFW RETRY] beat={beat_idx} triggered code 8007; retrying with safe film prompt.", flush=True)
                 continue
             if r.status_code != 200:
                 print(f"[CF FLUX ERR] beat={beat_idx} HTTP {r.status_code}: {r.text[:140]}", flush=True)
@@ -157,7 +186,7 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
 
 
 def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None):
-    """Hard 5-image cap per Short: 1 reserved for Hook (Beat 0), 1 for CTA Outro (last beat), 3 for body."""
+    """Hard 5-image cap per Short: 1 Hook (Beat 0) + 3 Body + 1 Outro (CTA beat) ~= max 1,248 Neurons/Short."""
     bucket = None
     if state is not None:
         last_idx = state.get("last_idx", -1)
@@ -182,6 +211,7 @@ def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None):
 
 
 def _fetch_tmdb_assets_for_entity(entity_title):
+    """Fetch real scene stills: TV episode stills FIRST (never posters), then poster-filtered widescreen backdrops."""
     if not TMDB_API_KEY or not entity_title:
         return {"stills": [], "yt_keys": []}
     stills, yt_keys, seen = [], [], set()
@@ -198,32 +228,35 @@ def _fetch_tmdb_assets_for_entity(entity_title):
             if mtype not in ("movie", "tv") or not mid:
                 continue
 
-            ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
-            if ir.status_code == 200:
-                clean_bds = [
-                    b for b in ir.json().get("backdrops", [])[:25]
-                    if b.get("iso_639_1") is None and b.get("file_path") and float(b.get("aspect_ratio") or 1.77) >= 1.65
-                ]
-                # Skip top 2 highest-voted backdrops when enough exist (usually theatrical ensemble posters)
-                if len(clean_bds) > 5:
-                    clean_bds = clean_bds[2:]
-                for b in clean_bds[:16]:
-                    u = f"https://image.tmdb.org/t/p/w1280{b['file_path']}"
-                    if u not in seen:
-                        seen.add(u)
-                        stills.append(u)
-
+            # For TV shows (WandaVision, Loki, Stranger Things, etc.), prioritize real episode stills FIRST (never promo posters!)
             if mtype == "tv":
                 for season_num in (2, 1):
                     sr = requests.get(f"https://api.themoviedb.org/3/tv/{mid}/season/{season_num}", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
                     if sr.status_code == 200:
-                        for ep in sr.json().get("episodes", [])[:10]:
+                        for ep in sr.json().get("episodes", [])[:12]:
                             sp = ep.get("still_path")
                             if sp:
                                 u = f"https://image.tmdb.org/t/p/w1280{sp}"
                                 if u not in seen:
                                     seen.add(u)
                                     stills.append(u)
+
+            ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
+            if ir.status_code == 200:
+                clean_bds = [
+                    b for b in ir.json().get("backdrops", [])[:30]
+                    if b.get("iso_639_1") is None and b.get("file_path") and float(b.get("aspect_ratio") or 1.77) >= 1.70
+                ]
+                # Skip top 3 highest-voted backdrops when enough exist (typically theatrical ensemble key art)
+                if len(clean_bds) > 6:
+                    clean_bds = clean_bds[3:]
+                elif len(clean_bds) > 4:
+                    clean_bds = clean_bds[2:]
+                for b in clean_bds[:14]:
+                    u = f"https://image.tmdb.org/t/p/w1280{b['file_path']}"
+                    if u not in seen:
+                        seen.add(u)
+                        stills.append(u)
 
             vr = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/videos", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
             if vr.status_code == 200:
@@ -281,7 +314,7 @@ def _get_yt_cookies_path():
 
 
 def _resolve_ytdlp_stream_fast(target, state):
-    """Serialized, throttled yt-dlp resolver. Skips cleanly in 0ms when YT_COOKIES_B64 is not configured."""
+    """Serialized, throttled yt-dlp resolver. Skips cleanly in 0ms when YT_COOKIES_B64 is not set."""
     if state["ytdlp_blocked"]:
         return None, None
     ck = _get_yt_cookies_path()
@@ -392,7 +425,6 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     out_jpg = os.path.join(work_dir, f"beat_{idx:02d}.jpg")
     last_idx = state.get("last_idx", -1)
 
-    # Beat 0 (hook) and Final CTA Beat always prefer clean AI visuals (or moving clip on Beat 0)
     if vmode == "real_scene" and idx != last_idx:
         assets = entity_cache.get(entity) or {"stills": [], "yt_keys": []}
         resolved_ent = entity
@@ -400,7 +432,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             assets = entity_cache.get(state["fallback_entity"]) or assets
             resolved_ent = state["fallback_entity"]
 
-        if idx < 10 and not state["ytdlp_blocked"] and state.get("yt_clips_left", 0) > 0:
+        if idx < last_idx and not state["ytdlp_blocked"] and state.get("yt_clips_left", 0) > 0:
             clip_mp4 = os.path.join(work_dir, f"real_clip_{idx:02d}.mp4")
             mp4_p, mkey = _extract_unique_moving_scene_clip(
                 beat.get("scene_clip_query") or f"{resolved_ent} {expected} scene",
@@ -448,7 +480,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_dynamic"
         return idx, out_jpg, False, tag, None
 
-    # STRICT zero-cross-movie fallback: ONLY try this beat's own entity or the topic's released anchor (never unrelated movies!)
+    # STRICT zero-cross-movie fallback: ONLY try this beat's own entity or the topic's released anchor
     cand_entities = []
     for ent_name in (entity, state.get("fallback_entity", "")):
         if ent_name and ent_name not in cand_entities:
@@ -466,7 +498,6 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 except Exception:
                     continue
 
-    # Final safety net within the topic's own anchor only (never cross-movie)
     for ent_name in cand_entities:
         stills_list = (entity_cache.get(ent_name) or {}).get("stills", [])
         if stills_list:
@@ -498,7 +529,7 @@ def _is_sticky_split(words, split_idx):
 
 def _split_caption_chunks(text):
     """Split a beat into 1 or 2 natural caption cards—prefers punctuation and never splits 'Part 2' or names."""
-    clean = re.sub(r"\s+", " ", (text or "").strip())
+    clean = re.sub(r"\?{2,}", "?", re.sub(r"!{2,}", "!", re.sub(r"\s+", " ", (text or "").strip())))
     words = clean.split()
     n = len(words)
     if n <= 5:
@@ -507,7 +538,6 @@ def _split_caption_chunks(text):
     mid = n / 2.0
     lo, hi = max(2, int(math.floor(n * 0.28))), min(n - 2, int(math.ceil(n * 0.72)))
 
-    # 1. Prefer splitting right after punctuation (, — – ? ! . :)
     punct_cands = [
         i for i in range(lo, hi + 1)
         if re.search(r"[,—–?!.:]$", words[i - 1]) and not _is_sticky_split(words, i)
@@ -516,7 +546,6 @@ def _split_caption_chunks(text):
         best = min(punct_cands, key=lambda i: abs(i - mid))
         return [" ".join(words[:best]), " ".join(words[best:])]
 
-    # 2. Next prefer splitting before a natural conjunction/preposition near midpoint
     soft_lo, soft_hi = max(2, int(math.floor(n * 0.35))), min(n - 2, int(math.ceil(n * 0.65)))
     soft_cands = [
         i for i in range(soft_lo, soft_hi + 1)
@@ -526,7 +555,6 @@ def _split_caption_chunks(text):
         best = min(soft_cands, key=lambda i: abs(i - mid))
         return [" ".join(words[:best]), " ".join(words[best:])]
 
-    # 3. Balanced midpoint fallback respecting sticky pairs
     best = (n + 1) // 2
     if _is_sticky_split(words, best):
         if best - 1 >= 2 and not _is_sticky_split(words, best - 1):
@@ -536,40 +564,85 @@ def _split_caption_chunks(text):
     return [" ".join(words[:best]), " ".join(words[best:])]
 
 
+def _is_highlight_word(word):
+    tok = _clean_tok(word).rstrip("'s")
+    if not tok:
+        return False
+    if tok in _HIGHLIGHT_WORDS:
+        return True
+    if any(ch.isdigit() for ch in tok):
+        return True
+    return False
+
+
 def _render_caption_png(text_chunk, out_png):
+    """Bold mobile-feed Shorts captions: thick black stroke, soft shadow, translucent dark scrim, gold keywords."""
     ov = Image.new("RGBA", (VIDEO_W, VIDEO_H), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    clean = re.sub(r"\s+", " ", (text_chunk or "").strip())
+    clean = re.sub(r"\?{2,}", "?", re.sub(r"!{2,}", "!", re.sub(r"\s+", " ", (text_chunk or "").strip())))
     if not clean:
         ov.save(out_png)
         return
-    max_w, pad_x, pad_y = VIDEO_W - 180, 32, 18
+
+    max_w, pad_x, pad_y = VIDEO_W - 150, 34, 20
     chosen_font, chosen_lines = None, [clean]
-    for fsize in (50, 44, 39, 34):
+    for fsize in (56, 50, 44, 38):
         f_try = _load_font(fsize)
         lines, cur = [], []
         for w in clean.split():
-            if cur and d.textbbox((0, 0), " ".join(cur + [w]), font=f_try)[2] > (max_w - 2 * pad_x):
+            cand = " ".join(cur + [w])
+            if cur and d.textlength(cand, font=f_try) > (max_w - 2 * pad_x):
                 lines.append(" ".join(cur))
                 cur = [w]
             else:
                 cur.append(w)
         if cur:
             lines.append(" ".join(cur))
-        if len(lines) <= 2 or fsize == 34:
+        if len(lines) <= 2 or fsize == 38:
             chosen_font, chosen_lines = f_try, lines[:2]
             break
-    lws = [d.textbbox((0, 0), ln, font=chosen_font)[2] for ln in chosen_lines]
-    lhs = [d.textbbox((0, 0), ln, font=chosen_font)[3] - d.textbbox((0, 0), ln, font=chosen_font)[1] for ln in chosen_lines]
-    bw = min(max_w, max(lws) + 2 * pad_x)
-    bh = sum(lhs) + 12 * (len(chosen_lines) - 1) + 2 * pad_y
-    bx0, by0 = (VIDEO_W - bw) // 2, 265
-    d.rounded_rectangle([bx0, by0, bx0 + bw, by0 + bh], radius=24, fill=(255, 255, 255, 248))
-    cy = by0 + pad_y - 4
-    for ln, lw, lh in zip(chosen_lines, lws, lhs):
-        d.text(((VIDEO_W - lw) // 2, cy), ln, font=chosen_font, fill=(12, 14, 20, 255))
+
+    lws = [int(round(d.textlength(ln, font=chosen_font))) for ln in chosen_lines]
+    lh = int(chosen_font.size * 1.18)
+    bw = min(max_w, max(lws) + 2 * pad_x + 12)
+    bh = lh * len(chosen_lines) + 12 * (len(chosen_lines) - 1) + 2 * pad_y
+    bx0, by0 = (VIDEO_W - bw) // 2, 255
+
+    # Subtle dark cinema glass scrim so white/gold stroked text pops on any scene
+    d.rounded_rectangle(
+        [bx0, by0, bx0 + bw, by0 + bh],
+        radius=26,
+        fill=(10, 12, 20, 138),
+        outline=(255, 255, 255, 36),
+        width=2,
+    )
+
+    cy = by0 + pad_y - 2
+    space_w = d.textlength(" ", font=chosen_font)
+    for ln, lw in zip(chosen_lines, lws):
+        cx = (VIDEO_W - lw) / 2.0
+        for tok in ln.split():
+            fill_col = (255, 212, 59, 255) if _is_highlight_word(tok) else (255, 255, 255, 255)
+            # Soft drop shadow
+            d.text((int(round(cx)) + 3, cy + 5), tok, font=chosen_font, fill=(0, 0, 0, 185), stroke_width=7, stroke_fill=(0, 0, 0, 185))
+            # Crisp stroked foreground
+            d.text((int(round(cx)), cy), tok, font=chosen_font, fill=fill_col, stroke_width=7, stroke_fill=(8, 10, 16, 255))
+            cx += d.textlength(tok, font=chosen_font) + space_w
         cy += lh + 12
     ov.save(out_png)
+
+
+def _render_cta_bottom_scrim(out_png):
+    """Subtle dark gradient vignette over lower third so Like/Subscribe animations pop over rich outro imagery."""
+    im = Image.new("RGBA", (VIDEO_W, VIDEO_H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    y_start = 1080
+    span = float(VIDEO_H - y_start)
+    for y in range(y_start, VIDEO_H, 4):
+        u = (y - y_start) / span
+        alpha = int(155 * (u ** 1.45))
+        d.rectangle([0, y, VIDEO_W, min(VIDEO_H, y + 4)], fill=(6, 8, 14, alpha))
+    im.save(out_png)
 
 
 def _scale_alpha(img, factor):
@@ -583,7 +656,6 @@ def _scale_alpha(img, factor):
 
 
 def _draw_cursor(d, tip_x, tip_y, alpha=255):
-    """Draw a clean white mouse/tap cursor with dark outline pointing at (tip_x, tip_y)."""
     pts = [
         (tip_x, tip_y),
         (tip_x, tip_y + 48),
@@ -597,7 +669,6 @@ def _draw_cursor(d, tip_x, tip_y, alpha=255):
 
 
 def _render_cta_overlays(work_dir, dur, cta_fps=20):
-    """Render lightweight PNG sequences for the Like pointer (right rail) and Subscribe->Subscribed card (lower-center)."""
     n_frames = max(1, int(math.ceil(dur * cta_fps)))
     like_dir = os.path.join(work_dir, "cta_like")
     sub_dir = os.path.join(work_dir, "cta_sub")
@@ -616,21 +687,18 @@ def _render_cta_overlays(work_dir, dur, cta_fps=20):
         t = i / float(cta_fps)
         p = min(1.0, t / max(0.5, dur))
 
-        # --- 1. LIKE POINTER + TAP RIPPLE (First half of CTA beat, points at YouTube Like icon) ---
+        # 1. LIKE POINTER + TAP RIPPLE (First half of CTA beat)
         like_path = os.path.join(like_dir, f"f_{i:04d}.png")
         if 0.03 <= p <= 0.54:
             im = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
             d = ImageDraw.Draw(im)
-            # Ease-out slide in from left
             in_prog = min(1.0, (p - 0.03) / 0.12)
             slide_x = int(-85 * ((1.0 - in_prog) ** 3))
-            # Nudge right during tap pulse (0.22..0.38)
             nudge = 0
             if 0.22 <= p <= 0.36:
                 tap_u = (p - 0.22) / 0.14
                 nudge = int(16 * math.sin(tap_u * math.pi))
 
-            # Expanding tap ripples right next to the Like button
             if 0.23 <= p <= 0.44:
                 rip_u = (p - 0.23) / 0.21
                 for ring_off in (0.0, 0.28):
@@ -641,15 +709,12 @@ def _render_cta_overlays(work_dir, dur, cta_fps=20):
                         cx, cy = 304, 110
                         d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=(255, 75, 90, ra), width=5)
 
-            # Pill + right-pointing arrow
             px0, py0 = 36 + slide_x + nudge, 74
             px1, py1 = 248 + slide_x + nudge, 146
-            d.rounded_rectangle([px0, py0, px1, py1], radius=36, fill=(18, 22, 34, 232), outline=(255, 65, 80, 245), width=4)
-            # Red circular pulse dot + "LIKE" label
+            d.rounded_rectangle([px0, py0, px1, py1], radius=36, fill=(18, 22, 34, 238), outline=(255, 65, 80, 245), width=4)
             d.ellipse([px0 + 18, py0 + 18, px0 + 54, py0 + 54], fill=(255, 45, 65, 255))
             d.polygon([(px0 + 30, py0 + 27), (px0 + 46, py0 + 36), (px0 + 30, py0 + 45)], fill=(255, 255, 255, 255))
             d.text((px0 + 68, py0 + 16), "LIKE", font=f_like, fill=(255, 255, 255, 255))
-            # Sharp glowing right-pointing arrow aimed at YouTube's Like icon
             ax = px1 + 10
             d.polygon([(ax, 84), (ax + 42, 110), (ax, 136), (ax + 10, 110)], fill=(255, 255, 255, 250), outline=(255, 55, 75, 255))
 
@@ -662,7 +727,7 @@ def _render_cta_overlays(work_dir, dur, cta_fps=20):
         else:
             blank_like.save(like_path, compress_level=1)
 
-        # --- 2. SUBSCRIBE POPUP -> CLICK -> SUBSCRIBED + RINGING BELL (Second half of CTA beat) ---
+        # 2. SUBSCRIBE POPUP -> CLICK -> SUBSCRIBED + RINGING BELL (Second half of CTA beat)
         sub_path = os.path.join(sub_dir, f"f_{i:04d}.png")
         if p >= 0.42:
             im = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
@@ -678,41 +743,34 @@ def _render_cta_overlays(work_dir, dur, cta_fps=20):
             bx0, by0 = 115 + shrink, 38 + dy + shrink // 2
             bx1, by1 = 565 - shrink, 142 + dy - shrink // 2
 
-            # Soft shadow
-            d.rounded_rectangle([bx0 + 4, by0 + 8, bx1 + 4, by1 + 8], radius=50, fill=(0, 0, 0, 120))
+            d.rounded_rectangle([bx0 + 4, by0 + 8, bx1 + 4, by1 + 8], radius=50, fill=(0, 0, 0, 130))
 
             if not clicked:
-                # Vibrant YouTube Red SUBSCRIBE pill
-                d.rounded_rectangle([bx0, by0, bx1, by1], radius=50, fill=(235, 24, 34, 250), outline=(255, 255, 255, 210), width=3)
+                d.rounded_rectangle([bx0, by0, bx1, by1], radius=50, fill=(235, 24, 34, 252), outline=(255, 255, 255, 215), width=3)
                 txt = "SUBSCRIBE"
                 tb = d.textbbox((0, 0), txt, font=f_sub)
                 tw, th = tb[2] - tb[0], tb[3] - tb[1]
                 d.text(((bx0 + bx1 - tw) // 2, (by0 + by1 - th) // 2 - 6), txt, font=f_sub, fill=(255, 255, 255, 255))
             else:
-                # Sleek dark SUBSCRIBED pill + ringing gold bell
-                d.rounded_rectangle([bx0, by0, bx1, by1], radius=50, fill=(36, 40, 50, 248), outline=(235, 240, 250, 235), width=3)
+                d.rounded_rectangle([bx0, by0, bx1, by1], radius=50, fill=(36, 40, 50, 250), outline=(235, 240, 250, 235), width=3)
                 txt = "SUBSCRIBED"
                 tb = d.textbbox((0, 0), txt, font=f_sub)
                 tw, th = tb[2] - tb[0], tb[3] - tb[1]
                 d.text((bx0 + 44, (by0 + by1 - th) // 2 - 6), txt, font=f_sub, fill=(255, 255, 255, 255))
 
-                # Animated ringing bell icon on the right side of the pill
                 bell_cx = bx1 - 66
                 bell_cy = (by0 + by1) // 2
                 wiggle = int(4 * math.sin((p - 0.68) * 55.0)) if p < 0.90 else 0
                 bell_col = (255, 206, 56, 255)
-                # Bell dome + flare + clapper
                 d.ellipse([bell_cx - 16 + wiggle, bell_cy - 22, bell_cx + 16 + wiggle, bell_cy + 10], fill=bell_col)
                 d.rectangle([bell_cx - 18 + wiggle, bell_cy - 4, bell_cx + 18 + wiggle, bell_cy + 13], fill=bell_col)
                 d.rounded_rectangle([bell_cx - 24 + wiggle, bell_cy + 10, bell_cx + 24 + wiggle, bell_cy + 18], radius=4, fill=bell_col)
                 d.ellipse([bell_cx - 6, bell_cy + 17, bell_cx + 6, bell_cy + 27], fill=bell_col)
-                # Animated chime arcs
                 if 0.70 <= p <= 0.94:
                     arc_a = int(245 * (1.0 - max(0.0, (p - 0.80) / 0.14)))
                     d.arc([bell_cx - 34, bell_cy - 26, bell_cx + 34, bell_cy + 26], start=145, end=215, fill=(255, 224, 110, arc_a), width=4)
                     d.arc([bell_cx - 34, bell_cy - 26, bell_cx + 34, bell_cy + 26], start=325, end=35, fill=(255, 224, 110, arc_a), width=4)
 
-            # Click ripple right at the click moment (0.66..0.82)
             if 0.66 <= p <= 0.82:
                 ru = (p - 0.66) / 0.16
                 rad = int(12 + 46 * ru)
@@ -720,7 +778,6 @@ def _render_cta_overlays(work_dir, dur, cta_fps=20):
                 cx, cy = 365, 92 + dy
                 d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=(255, 255, 255, ra), width=5)
 
-            # Animated cursor gliding in to click SUBSCRIBE (0.50..0.84)
             if 0.50 <= p <= 0.84:
                 move_u = min(1.0, (p - 0.50) / 0.15)
                 ease = 1.0 - ((1.0 - move_u) ** 3)
@@ -738,12 +795,10 @@ def _render_cta_overlays(work_dir, dur, cta_fps=20):
 
 
 def _write_cta_sfx_wavs(work_dir):
-    """Synthesize lightweight zero-dependency pop (Like) and click+chime (Subscribe) WAVs."""
     sr = 44100
     like_wav = os.path.join(work_dir, "sfx_like.wav")
     sub_wav = os.path.join(work_dir, "sfx_sub.wav")
 
-    # 1. Soft tactile pop (0.12s)
     n1 = int(sr * 0.12)
     frames1 = bytearray()
     for i in range(n1):
@@ -758,7 +813,6 @@ def _write_cta_sfx_wavs(work_dir):
         wf.setframerate(sr)
         wf.writeframes(bytes(frames1))
 
-    # 2. Crisp click + bright two-tone bell chime (0.50s)
     n2 = int(sr * 0.50)
     frames2 = bytearray()
     for i in range(n2):
@@ -784,7 +838,6 @@ def _write_cta_sfx_wavs(work_dir):
 
 
 def _motion_expr(motion, nf):
-    """Smooth 2x supersampled Ken Burns motion (2160x3840 -> 1080x1920)."""
     m = (motion or "zoom_in").lower()
     pre = "scale=2160:3840:flags=bilinear"
     denom = max(1, nf - 1)
@@ -802,7 +855,6 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     beats = script.get("beats", [])
     last_idx = len(beats) - 1
 
-    # Always reserve Beat 0 (hook) and Final CTA Beat for crisp AI visuals
     if beats:
         beats[-1]["visual_mode"] = "ai_scene"
 
@@ -832,7 +884,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     state = {
         "ytdlp_blocked": False,
         "ytdlp_skip_logged": False,
-        "yt_clips_left": 3,
+        "yt_clips_left": 5,
         "vision_blocked": False,
         "cf_blocked": False,
         "hook_ai_left": 1,
@@ -901,12 +953,19 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
             fc.append("[base][1:v]overlay=0:0[c1]")
             curr = "c1"
 
-        # Add animated Like pointer + Subscribe->Subscribed popup on the final CTA beat
+        # Add bottom gradient vignette + animated Like pointer + Subscribe->Subscribed popup on final CTA beat
         if idx == last_idx:
+            scrim_png = os.path.join(work_dir, "cta_scrim.png")
+            _render_cta_bottom_scrim(scrim_png)
             like_pat, sub_pat, cta_fps = _render_cta_overlays(work_dir, dur, cta_fps=20)
-            inputs.extend(["-framerate", str(cta_fps), "-i", like_pat, "-framerate", str(cta_fps), "-i", sub_pat])
-            fc.append(f"[{curr}][{next_in}:v]overlay=590:930:eof_action=pass[ct1]")
-            fc.append(f"[ct1][{next_in + 1}:v]overlay=200:1310:eof_action=pass[ct2]")
+            inputs.extend([
+                "-loop", "1", "-t", f"{dur:.3f}", "-i", scrim_png,
+                "-framerate", str(cta_fps), "-i", like_pat,
+                "-framerate", str(cta_fps), "-i", sub_pat,
+            ])
+            fc.append(f"[{curr}][{next_in}:v]overlay=0:0[cs]")
+            fc.append(f"[cs][{next_in + 1}:v]overlay=590:930:eof_action=pass[ct1]")
+            fc.append(f"[ct1][{next_in + 2}:v]overlay=200:1310:eof_action=pass[ct2]")
             curr = "ct2"
 
         fc.append(f"[{curr}]format=yuv420p[vout]")
@@ -923,7 +982,6 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
         for sp in seg_paths:
             vf.write(f"file '{sp}'\n")
 
-    # Mix subtle Like pop + Subscribe chime SFX onto the final beat audio (safe fallback to copy)
     sfx_ok = False
     try:
         like_wav, sub_wav = _write_cta_sfx_wavs(work_dir)
