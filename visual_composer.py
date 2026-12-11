@@ -12,13 +12,18 @@ import threading
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import urllib.parse
 import requests
+import google.auth
+from google.auth.transport.requests import Request as GoogleAuthRequest
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance, ImageOps
 
 VIDEO_W, VIDEO_H, FPS = 1080, 1920, 30
 OVERSCAN_W, OVERSCAN_H = 810, 1440
 
 TMDB_API_KEY = os.environ.get("TMDB_API_KEY", "").strip()
+GCS_CLIP_BUCKET = os.environ.get("GCS_CLIP_BUCKET", "").strip()
+ENABLE_YTDLP = os.environ.get("ENABLE_YTDLP", "0").strip() == "1"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 CF_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CF_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
@@ -568,6 +573,177 @@ def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, na
     return None, None
 
 
+_VAULT_STOPWORDS = {
+    "the", "and", "of", "in", "to", "a", "an", "for", "on", "at", "by", "from", "with",
+    "mp4", "mov", "mkv", "webm", "hd", "4k", "1080p", "720p", "clip", "scene", "official",
+}
+
+
+def _vault_tokens(text):
+    t = (text or "").lower()
+    for a, b in (
+        ("spiderman", "spider man"), ("ironman", "iron man"), ("antman", "ant man"),
+        ("xmen", "x men"), ("starwars", "star wars"), ("harrypotter", "harry potter"),
+        ("deadpoolandwolverine", "deadpool wolverine"),
+    ):
+        t = t.replace(a, b)
+    return {w for w in re.findall(r"[a-z0-9]{2,}", t) if w not in _VAULT_STOPWORDS}
+
+
+def _load_gcs_vault():
+    """List all .mp4/.mov/.mkv/.webm clips in GCS_CLIP_BUCKET in a single free Class A call."""
+    ctx = {"bucket": GCS_CLIP_BUCKET, "headers": {}, "blobs": [], "downloaded": {}, "dl_lock": threading.Lock()}
+    if not GCS_CLIP_BUCKET:
+        return ctx
+    try:
+        creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/devstorage.read_only"])
+        creds.refresh(GoogleAuthRequest())
+        headers = {"Authorization": f"Bearer {creds.token}"}
+        url = f"https://storage.googleapis.com/storage/v1/b/{GCS_CLIP_BUCKET}/o?maxResults=1000"
+        r = requests.get(url, headers=headers, timeout=10)
+        if r.status_code == 200:
+            items = r.json().get("items") or []
+            blobs = [
+                it["name"] for it in items
+                if it.get("name") and it["name"].lower().endswith((".mp4", ".mov", ".mkv", ".webm"))
+            ]
+            ctx["headers"] = headers
+            ctx["blobs"] = sorted(blobs)
+            print(f"[GCS VAULT] Loaded {len(blobs)} clips from gs://{GCS_CLIP_BUCKET}", flush=True)
+        else:
+            print(f"[GCS VAULT ERR] HTTP {r.status_code}: {r.text[:140]}", flush=True)
+    except Exception as e:
+        print(f"[GCS VAULT EXC] {e}", flush=True)
+    return ctx
+
+
+def _probe_video_duration(path):
+    try:
+        p = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", path],
+            capture_output=True, text=True, timeout=6,
+        )
+        val = float((p.stdout or "").strip())
+        if val > 0.5:
+            return val
+    except Exception:
+        pass
+    return 12.0
+
+
+def _download_vault_blob(vault_ctx, blob_name, work_dir):
+    with vault_ctx["dl_lock"]:
+        cached = vault_ctx["downloaded"].get(blob_name)
+        if cached and os.path.exists(cached):
+            return cached
+        safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", blob_name)
+        local_p = os.path.join(work_dir, f"vsrc_{safe_name}")
+        enc = urllib.parse.quote(blob_name, safe="")
+        url = f"https://storage.googleapis.com/storage/v1/b/{vault_ctx['bucket']}/o/{enc}?alt=media"
+        try:
+            with requests.get(url, headers=vault_ctx["headers"], stream=True, timeout=(5, 25)) as r:
+                if r.status_code != 200:
+                    return None
+                with open(local_p, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=262144):
+                        if chunk:
+                            f.write(chunk)
+            if os.path.exists(local_p) and os.path.getsize(local_p) > 30000:
+                vault_ctx["downloaded"][blob_name] = local_p
+                return local_p
+        except Exception as e:
+            print(f"[GCS DL ERR] {blob_name}: {e}", flush=True)
+    return None
+
+
+def _extract_gcs_vault_clip(beat, resolved_ent, dur, out_mp4, work_dir, idx, claim_fn, state):
+    """Match a beat to the cleanest clip in GCS_CLIP_BUCKET and slice a non-repeating 9:16 moving segment."""
+    vault_ctx = state.get("vault") or {}
+    blobs = vault_ctx.get("blobs") or []
+    if not blobs or state.get("vault_clips_left", 0) <= 0:
+        return None, None, None
+
+    entity_kw = _vault_tokens(f"{beat.get('beat_tmdb_title', '')} {resolved_ent} {state.get('fallback_entity', '')}")
+    beat_kw = _vault_tokens(f"{beat.get('scene_clip_query', '')} {beat.get('expected_subject', '')} {beat.get('narration', '')}")
+
+    scored = []
+    for b in blobs:
+        b_kw = _vault_tokens(b)
+        ent_hits = len(b_kw & entity_kw)
+        if ent_hits < 1:
+            continue
+        score = ent_hits * 5 + len(b_kw & beat_kw) * 2
+        scored.append((score, b))
+    if not scored:
+        return None, None, None
+    scored.sort(key=lambda x: x[0], reverse=True)
+
+    # Pass 1: fresh slice not used in recent 40 Shorts; Pass 2: allow wrap-around (still unique within this Short)
+    for allow_history_reuse in (False, True):
+        for _, blob_name in scored[:4]:
+            local_src = _download_vault_blob(vault_ctx, blob_name, work_dir)
+            if not local_src:
+                continue
+            clip_dur = _probe_video_duration(local_src)
+            max_start = max(0.0, clip_dur - dur - 0.25)
+            if max_start <= 0.6:
+                offsets = [0.0]
+            else:
+                step = max(dur + 0.5, 4.5)
+                offsets = []
+                t_cur = 0.8
+                while t_cur <= max_start and len(offsets) < 8:
+                    offsets.append(round(t_cur, 2))
+                    t_cur += step
+                if not offsets:
+                    offsets = [0.5]
+
+            chosen = None
+            for slot_i, st_sec in enumerate(offsets):
+                mkey = f"gcs:{blob_name}:{slot_i}"
+                with state["budget_lock"]:
+                    if mkey in state["session_vault_used"]:
+                        continue
+                if not allow_history_reuse and not claim_fn(mkey, dry_run=True):
+                    continue
+                with state["budget_lock"]:
+                    if mkey in state["session_vault_used"]:
+                        continue
+                    state["session_vault_used"].add(mkey)
+                if not allow_history_reuse:
+                    claim_fn(mkey, dry_run=False)
+                chosen = (st_sec, mkey)
+                break
+
+            if not chosen:
+                continue
+            st_sec, chosen_key = chosen
+            vf = (
+                f"split=2[bg][fg];"
+                f"[bg]scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,crop={VIDEO_W}:{VIDEO_H},"
+                f"gblur=sigma=28,eq=brightness=-0.18[bgb];"
+                f"[fg]scale={VIDEO_W}:-2,eq=contrast=1.06:saturation=1.06[fgs];"
+                f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2+30,fps={FPS},tpad=stop_mode=clone:stop_duration=2,setsar=1,format=yuv420p"
+            )
+            try:
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-ss", f"{st_sec:.2f}", "-t", f"{dur + 0.15:.3f}", "-i", local_src,
+                        "-an", "-vf", vf,
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-t", f"{dur:.3f}", out_mp4
+                    ],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=16,
+                )
+                if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 35000:
+                    with state["budget_lock"]:
+                        state["vault_clips_left"] = max(0, state.get("vault_clips_left", 0) - 1)
+                    return out_mp4, (None if allow_history_reuse else chosen_key), os.path.basename(blob_name)
+            except Exception as e:
+                print(f"[GCS SLICE ERR] {blob_name}: {e}", flush=True)
+    return None, None, None
+
+
 def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state):
     vmode = (beat.get("visual_mode") or "ai_scene").lower()
     entity = (beat.get("beat_tmdb_title") or "").strip()
@@ -582,6 +758,14 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         if not assets.get("stills") and state.get("fallback_entity"):
             assets = entity_cache.get(state["fallback_entity"]) or assets
             resolved_ent = state["fallback_entity"]
+
+        if idx < last_idx and state.get("vault_clips_left", 0) > 0:
+            vault_mp4 = os.path.join(work_dir, f"vault_clip_{idx:02d}.mp4")
+            v_path, v_key, v_blob = _extract_gcs_vault_clip(
+                beat, resolved_ent, dur, vault_mp4, work_dir, idx, claim_fn, state
+            )
+            if v_path:
+                return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
         if idx < last_idx and not state["ytdlp_blocked"] and state.get("yt_clips_left", 0) > 0:
             clip_mp4 = os.path.join(work_dir, f"real_clip_{idx:02d}.mp4")
@@ -1049,19 +1233,22 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     media_lock = threading.Lock()
     used_media = set(past_media_keys or [])
     newly_used_media = []
-    pot_ok = _pot_server_healthy()
+    vault_ctx = _load_gcs_vault()
     explicit_body_ai = sum(
         1 for i, b in enumerate(beats)
         if 0 < i < last_idx and (b.get("visual_mode") or "").lower() == "ai_scene"
     )
     reserved_body = min(3, explicit_body_ai)
     spare_body = max(0, 3 - reserved_body)
-    print(f"[VISUAL INIT] pot_server={pot_ok} explicit_body_ai={explicit_body_ai} reserved_body={reserved_body} spare_body={spare_body}", flush=True)
+    print(f"[VISUAL INIT] gcs_vault_clips={len(vault_ctx['blobs'])} enable_ytdlp={ENABLE_YTDLP} explicit_body_ai={explicit_body_ai} reserved_body={reserved_body}", flush=True)
     state = {
-        "ytdlp_blocked": False,
-        "ytdlp_skip_logged": False,
-        "pot_available": pot_ok,
-        "pot_blocked": False,
+        "vault": vault_ctx,
+        "vault_clips_left": 5,
+        "session_vault_used": set(),
+        "ytdlp_blocked": (not ENABLE_YTDLP),
+        "ytdlp_skip_logged": (not ENABLE_YTDLP),
+        "pot_available": False,
+        "pot_blocked": True,
         "cookies_blocked": False,
         "yt_clips_left": 3,
         "vision_blocked": False,

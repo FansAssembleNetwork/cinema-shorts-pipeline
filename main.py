@@ -117,7 +117,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v16.5", "elapsed_sec": elapsed,
+            "status": "success", "version": "v16.6", "elapsed_sec": elapsed,
             "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "music_query": music_query,
             "bgm_source": bgm_source, "real_pct": real_pct, "ai_pct": ai_pct,
@@ -136,12 +136,13 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    from visual_composer import _pot_server_healthy
+    from visual_composer import _load_gcs_vault, GCS_CLIP_BUCKET
+    vault = _load_gcs_vault()
     return jsonify({
         "status": "ok",
-        "version": "v16.5",
-        "pot_server": "ok" if _pot_server_healthy() else "down",
-        "yt_cookies": "set" if os.environ.get("YT_COOKIES_B64", "").strip() else "unset",
+        "version": "v16.6",
+        "gcs_vault_bucket": GCS_CLIP_BUCKET or "unset",
+        "gcs_vault_clips": len(vault.get("blobs") or []),
     }), 200
 
 

@@ -7,4 +7,3 @@ google-cloud-texttospeech>=2.17.0
 google-api-python-client>=2.140.0
 google-auth>=2.34.0
 yt-dlp>=2025.5.22
-bgutil-ytdlp-pot-provider==2.0.2
