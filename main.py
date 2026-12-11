@@ -126,7 +126,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v17.2", "elapsed_sec": elapsed,
+            "status": "success", "version": "v17.3", "elapsed_sec": elapsed,
             "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "music_query": music_query,
             "bgm_source": bgm_source, "real_pct": real_pct, "ai_pct": ai_pct,
@@ -149,7 +149,7 @@ def health():
     vault = _load_gcs_vault()
     return jsonify({
         "status": "ok",
-        "version": "v17.2",
+        "version": "v17.3",
         "giphy_api": "set" if GIPHY_API_KEY else "unset",
         "apple_previews": "enabled",
         "gcs_vault_bucket": GCS_CLIP_BUCKET or "unset",

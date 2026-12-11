@@ -31,6 +31,7 @@ CF_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
 HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
 
 _YTDLP_LOCK = threading.Lock()
+_FFMPEG_RENDER_SEM = threading.Semaphore(2)
 
 _NSFW_SOFTEN_RE = re.compile(
     r"\b(blood|bloody|gore|flesh|corpse|dead|death|kill|killing|murder|skin|bare|naked|nude|body|bodies|wound|scar|scars|torn|rip|ripping|demon|hell|weapon|gun|knife|stab|torture|violence|violent|sexy|cleavage|tight|anatomical|anatomically)\b",
@@ -493,8 +494,8 @@ def _extract_apple_preview_clip(resolved_ent, expected_subject, narration, dur, 
 
     vf = (
         f"split=2[bg][fg];"
-        f"[bg]scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,crop={VIDEO_W}:{VIDEO_H},"
-        f"gblur=sigma=28,eq=brightness=-0.18[bgb];"
+        f"[bg]scale=144:256:force_original_aspect_ratio=increase,crop=144:256,"
+        f"gblur=sigma=4,eq=brightness=-0.18,scale={VIDEO_W}:{VIDEO_H}:flags=bilinear[bgb];"
         f"[fg]scale={VIDEO_W}:-2:flags=lanczos,eq=contrast=1.06:saturation=1.06[fgs];"
         f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2+30,fps={FPS},tpad=stop_mode=clone:stop_duration=2,setsar=1,format=yuv420p"
     )
@@ -549,8 +550,8 @@ def _render_nonloop_montage(selected_clips, dur, out_mp4):
             f"[{k}:v]setpts=PTS-STARTPTS,trim=0:{raw_cut:.3f},setpts=(PTS-STARTPTS)*{slow:.3f},{crop_f},fps={FPS},split=2[bg{k}][fg{k}]"
         )
         fc.append(
-            f"[bg{k}]scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,"
-            f"crop={VIDEO_W}:{VIDEO_H},gblur=sigma=28,eq=brightness=-0.18[bgb{k}]"
+            f"[bg{k}]scale=144:256:force_original_aspect_ratio=increase,"
+            f"crop=144:256,gblur=sigma=4,eq=brightness=-0.18,scale={VIDEO_W}:{VIDEO_H}:flags=bilinear[bgb{k}]"
         )
         fc.append(
             f"[fg{k}]scale={VIDEO_W}:-2:flags=lanczos,eq=contrast=1.06:saturation=1.06[fgs{k}]"
@@ -568,16 +569,17 @@ def _render_nonloop_montage(selected_clips, dur, out_mp4):
         fc.append(f"[v0]tpad=stop_mode=clone:stop_duration=1.2,trim=0:{dur:.3f},setpts=PTS-STARTPTS[vout]")
 
     try:
-        subprocess.run(
-            [
-                "ffmpeg", "-y", *inputs,
-                "-filter_complex", ";".join(fc),
-                "-map", "[vout]", "-an",
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
-                "-t", f"{dur:.3f}", out_mp4,
-            ],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=26,
-        )
+        with _FFMPEG_RENDER_SEM:
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", *inputs,
+                    "-filter_complex", ";".join(fc),
+                    "-map", "[vout]", "-an", "-threads", "2",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
+                    "-t", f"{dur:.3f}", out_mp4,
+                ],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=45,
+            )
         return os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 35000
     except subprocess.CalledProcessError as e:
         err_tail = (e.stderr or "").strip().replace("\n", " ")[-240:]
