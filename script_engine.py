@@ -131,6 +131,7 @@ def _sanitize_script_text(script):
             txt = _SPOKEN_LABEL_RE.sub("", txt)
             txt = re.sub(r"\?{2,}", "?", txt)
             txt = re.sub(r"!{2,}", "!", txt)
+            txt = re.sub(r"\bEarth[-\s]+six(?:\s+hundred)?(?:\s+and)?\s+sixteen\b", "Earth-616", txt, flags=re.IGNORECASE)
             txt = re.sub(r"\s+", " ", txt).strip()
             if txt and txt[0].islower():
                 txt = txt[0].upper() + txt[1:]

@@ -117,7 +117,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v16.6", "elapsed_sec": elapsed,
+            "status": "success", "version": "v17.0", "elapsed_sec": elapsed,
             "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "music_query": music_query,
             "bgm_source": bgm_source, "real_pct": real_pct, "ai_pct": ai_pct,
@@ -136,19 +136,20 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    from visual_composer import _load_gcs_vault, GCS_CLIP_BUCKET
+    from visual_composer import _load_gcs_vault, GCS_CLIP_BUCKET, GIPHY_API_KEY
     vault = _load_gcs_vault()
     return jsonify({
         "status": "ok",
-        "version": "v16.6",
+        "version": "v17.0",
+        "giphy_api": "set" if GIPHY_API_KEY else "unset",
+        "apple_previews": "enabled",
         "gcs_vault_bucket": GCS_CLIP_BUCKET or "unset",
         "gcs_vault_clips": len(vault.get("blobs") or []),
     }), 200
 
 
-@app.route("/admin/test-ytdlp", methods=["POST", "GET"])
-def admin_test_ytdlp():
-    from visual_composer import test_ytdlp_live
-    url = request.args.get("url", "https://www.youtube.com/watch?v=jNQXAC9IVRw").strip()
-    res = test_ytdlp_live(url)
+@app.route("/admin/test-clips", methods=["POST", "GET"])
+def admin_test_clips():
+    from visual_composer import test_auto_clips_live
+    res = test_auto_clips_live()
     return jsonify(res), (200 if res.get("ok") else 502)

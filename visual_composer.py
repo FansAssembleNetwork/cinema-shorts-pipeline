@@ -23,7 +23,7 @@ OVERSCAN_W, OVERSCAN_H = 810, 1440
 
 TMDB_API_KEY = os.environ.get("TMDB_API_KEY", "").strip()
 GCS_CLIP_BUCKET = os.environ.get("GCS_CLIP_BUCKET", "").strip()
-ENABLE_YTDLP = os.environ.get("ENABLE_YTDLP", "0").strip() == "1"
+GIPHY_API_KEY = os.environ.get("GIPHY_API_KEY", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 CF_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CF_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
@@ -352,7 +352,7 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
             f"Pick the ONE image index that is a CLEAN, unedited movie/TV scene frame matching the narration. "
             f"STRICTLY REJECT (give score <= 2): any YouTube host or commentator speaking to camera in a room/in front of shelves, "
             f"split-screen or side-by-side comparison frames, large channel watermarks or burned-in subtitles, "
-            f"promotional cast posters, floating-head collages, or unrelated characters. "
+            f"promotional cast posters, floating-head collages, burned-in meme captions or large overlaid text, cartoon stickers, reaction memes, blank/black frames, or unrelated characters. "
             f"Return STRICT JSON: {{\"best_index\": 0, \"score\": 1-10}}."
         )
     })
@@ -369,165 +369,105 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
     return None
 
 
-def _get_yt_cookies_path():
-    b64 = os.environ.get("YT_COOKIES_B64", "").strip()
-    if not b64:
+_GIPHY_STUDIO_ACCOUNTS = {
+    "marvel", "marvelstudios", "marvelentertainment", "avengers", "deadpoolmovie",
+    "spidermanmovie", "venommovie", "xmen", "harrypotter", "wizardingworld",
+    "dunemovie", "starwars", "dc", "batman", "hbo", "houseofthedragon",
+    "gameofthrones", "strangerthings", "netflix", "sonypictures", "disneyplus",
+    "20thcenturystudios", "wbpictures", "warnerbros", "primevideo", "lotronprime",
+    "theboys", "peacock", "paramountmovies", "universalpictures", "lionsgate",
+}
+
+_GIPHY_MEME_REJECT_RE = re.compile(
+    r"\b(happy birthday|good morning|good night|thank you|thanks|congrats|congratulations|"
+    r"lol|lmao|rofl|meme|reaction|applause|clapping|bye|hello|hi there|monday|friday|"
+    r"sticker|emoji|gif text|typography|quote|thumbs up|wink|kiss|love you)\b",
+    flags=re.IGNORECASE,
+)
+
+_CLIP_QUERY_NOISE_RE = re.compile(
+    r"\b(official|clip|clips|scene|scenes|4k|uhd|hd|1080p|720p|movie|film|post|mid|credit|credits|"
+    r"trailer|teaser|full|ending|explained|breakdown|theory|reaction|reveal|revealed|secret|hidden)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _clean_clip_query(entity, subject=""):
+    base = _CLIP_QUERY_NOISE_RE.sub(" ", f"{entity} {subject}")
+    words = []
+    seen = set()
+    for w in re.findall(r"[A-Za-z0-9'-]{2,}", base):
+        lw = w.lower()
+        if lw in ("the", "and", "of", "in", "to", "for", "with", "from", "its", "his", "her", "their", "this", "that"):
+            continue
+        if lw not in seen:
+            seen.add(lw)
+            words.append(w)
+        if len(words) >= 4:
+            break
+    return " ".join(words).strip() or (entity or "").strip()
+
+
+def _fetch_apple_preview_url(entity_title, state):
+    """Fetch official HD .m4v preview URL from Apple iTunes Search API (0 keys, never expires)."""
+    if not entity_title or _UNRELEASED_TMDB_RE.search(entity_title):
         return None
-    path = "/tmp/yt_cookies.txt"
-    if not os.path.exists(path):
-        with open(path, "wb") as f:
-            f.write(base64.b64decode(b64))
-    return path
+    cache = state.setdefault("apple_cache", {})
+    with state["budget_lock"]:
+        if entity_title in cache:
+            return cache[entity_title]
+
+    ent_toks = _vault_tokens(entity_title)
+    found_url = None
+    for media, entity in (("tvShow", "tvEpisode"), ("movie", "movie")):
+        try:
+            r = requests.get(
+                "https://itunes.apple.com/search",
+                params={"term": entity_title, "media": media, "entity": entity, "limit": 5, "country": "US"},
+                headers=HTTP_HEADERS,
+                timeout=(4, 7),
+            )
+            if r.status_code != 200:
+                continue
+            for item in r.json().get("results", []):
+                purl = (item.get("previewUrl") or "").strip()
+                if not purl or not purl.startswith("http"):
+                    continue
+                cand_name = f"{item.get('collectionName', '')} {item.get('trackName', '')}"
+                c_toks = _vault_tokens(cand_name)
+                overlap = len(ent_toks & c_toks)
+                if ent_toks and (overlap >= 2 or (len(ent_toks) <= 2 and overlap >= 1)):
+                    found_url = purl
+                    break
+            if found_url:
+                break
+        except Exception:
+            continue
+
+    with state["budget_lock"]:
+        cache[entity_title] = found_url
+    return found_url
 
 
-def _pot_server_healthy():
-    try:
-        r = requests.get("http://127.0.0.1:4416/ping", timeout=1.5)
-        return r.status_code == 200
-    except Exception:
-        return False
-
-
-def test_ytdlp_live(test_url="https://www.youtube.com/watch?v=jNQXAC9IVRw"):
-    """Fast 5-second diagnostic for /admin/test-ytdlp (burns 0 FLUX Neurons)."""
-    ck = _get_yt_cookies_path()
-    pot_ok = _pot_server_healthy()
-    cmd = [
-        "yt-dlp", "-v", "--no-playlist", "--force-ipv4",
-        "--js-runtimes", "deno",
-        "--extractor-args", "youtube:player_client=mweb,tv,web",
-        "--print", "id", "--print", "urls",
-        "-f", "best[height<=720][ext=mp4]/best[height<=720]",
-    ]
-    if ck:
-        cmd.extend(["--cookies", ck])
-    cmd.append(test_url)
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=22)
-        out_lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
-        pot_lines = [ln.strip() for ln in (proc.stderr or "").splitlines() if "pot" in ln.lower() or "error:" in ln.lower()]
-        ok = len(out_lines) >= 2 and out_lines[1].startswith("http")
-        return {
-            "ok": ok,
-            "pot_server": pot_ok,
-            "cookies_set": bool(ck),
-            "video_id": out_lines[0] if ok else None,
-            "pot_and_errors": pot_lines[-8:],
-        }
-    except Exception as e:
-        return {"ok": False, "pot_server": pot_ok, "cookies_set": bool(ck), "error": str(e)}
-
-
-def _resolve_ytdlp_stream_fast(target, state):
-    """Serialized yt-dlp resolver: anonymous ytsearch5 -> Cookies + bgutil PO Token combined (no typo retry storm)."""
-    if state["ytdlp_blocked"]:
+def _extract_apple_preview_clip(resolved_ent, expected_subject, narration, dur, out_mp4, work_dir, idx, claim_fn, state):
+    """Slice a clean, Vision-checked 9:16 moving clip from an official Apple TV/Movie preview."""
+    if state.get("auto_clips_left", 0) <= 0:
         return None, None
-    ck = _get_yt_cookies_path()
-    pot_ok = state.get("pot_available", False)
-    if not pot_ok and not ck:
-        if not state.get("ytdlp_skip_logged"):
-            state["ytdlp_skip_logged"] = True
-            print("[YTDLP SKIP] Neither bgutil PO Token server nor YT_COOKIES_B64 is active.", flush=True)
-        state["ytdlp_blocked"] = True
+    purl = _fetch_apple_preview_url(resolved_ent, state)
+    if not purl:
         return None, None
 
-    with _YTDLP_LOCK:
-        if state["ytdlp_blocked"] or state.get("yt_clips_left", 0) <= 0:
-            return None, None
-
-        watch_url = target
-        if target.startswith("ytsearch"):
-            raw_q = target.split(":", 1)[1].strip()
-            if not re.search(r"\b(clip|scene|4k|hd)\b", raw_q, flags=re.I):
-                raw_q = f"{raw_q} movie scene clip HD"
-            search_cmd = [
-                "yt-dlp", "--flat-playlist", "--no-warnings", "--force-ipv4",
-                "--js-runtimes", "deno",
-                "--print", "%(id)s\t%(duration)s\t%(channel)s\t%(title)s",
-                f"ytsearch5:{raw_q}",
-            ]
-            try:
-                sp = subprocess.run(search_cmd, capture_output=True, text=True, timeout=14)
-                meta_lines = [ln for ln in (sp.stdout or "").splitlines() if "\t" in ln]
-                chosen_id = _pick_clean_yt_candidate(meta_lines)
-                if not chosen_id:
-                    print(f"[YTDLP FILTER] No clean clip in top 5 for: {raw_q}", flush=True)
-                    return None, None
-                watch_url = f"https://www.youtube.com/watch?v={chosen_id}"
-            except Exception as e:
-                print(f"[YTDLP SEARCH SKIP] {e}", flush=True)
-                return None, None
-
-        # Primary strategy: Cookies + live bgutil PO Token server working together
-        strategies = []
-        if ck and not state.get("cookies_blocked"):
-            strategies.append(("cookies", [
-                "yt-dlp", "--no-playlist", "--no-warnings", "--force-ipv4",
-                "--js-runtimes", "deno", "--sleep-requests", "2",
-                "--cookies", ck,
-                "--extractor-args", "youtube:player_client=mweb,tv,web",
-                "--print", "id", "--print", "urls",
-                "-f", "best[height<=720][ext=mp4]/best[height<=720]",
-                watch_url,
-            ]))
-        if pot_ok and not state.get("pot_blocked"):
-            strategies.append(("pot", [
-                "yt-dlp", "--no-playlist", "--no-warnings", "--force-ipv4",
-                "--js-runtimes", "deno", "--sleep-requests", "2",
-                "--extractor-args", "youtube:player_client=mweb,tv",
-                "--print", "id", "--print", "urls",
-                "-f", "best[height<=720][ext=mp4]/best[height<=720]",
-                watch_url,
-            ]))
-
-        if not strategies:
-            state["ytdlp_blocked"] = True
-            return None, None
-
-        last_err = ""
-        for mode_name, cmd in strategies:
-            try:
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=22)
-                lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
-                if len(lines) >= 2 and lines[1].startswith("http"):
-                    print(f"[YTDLP OK] mode={mode_name} id={lines[0]}", flush=True)
-                    return lines[0], lines[1]
-                err_snip = (proc.stderr or "").strip().replace("\n", " ")[:220]
-                last_err = f"{mode_name}: {err_snip}"
-                if "not a bot" in err_snip.lower() or "sign in to confirm" in err_snip.lower():
-                    state[f"{mode_name}_blocked"] = True
-                    print(f"[YTDLP AUTH BLOCK] {last_err}", flush=True)
-            except Exception as e:
-                last_err = f"{mode_name}: {e}"
-                print(f"[YTDLP EXC] {last_err}", flush=True)
-
-        if (not ck or state.get("cookies_blocked")) and (not pot_ok or state.get("pot_blocked")):
-            print(f"[YTDLP CIRCUIT OPEN] Stopping clip fetches for this Short ({last_err})", flush=True)
-            state["ytdlp_blocked"] = True
-    return None, None
-
-
-def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, narration, dur, out_mp4, work_dir, idx, claim_fn, state):
-    if state["ytdlp_blocked"] or state.get("yt_clips_left", 0) <= 0:
-        return None, None
-    target = f"ytsearch5:{scene_query}" if scene_query else (f"https://www.youtube.com/watch?v={yt_keys[0]}" if yt_keys else None)
-    if not target:
-        return None, None
-
-    vid_id, stream_url = _resolve_ytdlp_stream_fast(target, state)
-    if not stream_url:
-        return None, None
-
+    slug = re.sub(r"[^a-z0-9]+", "_", resolved_ent.lower()).strip("_")[:32]
     cand_frames = []
-    for t_i, ts in enumerate((10 + (idx % 3) * 4, 24 + (idx % 3) * 5)):
-        mkey = f"yt:{vid_id}:{ts // 15}"
+    for t_i, ts in enumerate((5 + (idx % 3) * 4, 15 + (idx % 3) * 5)):
+        mkey = f"apple:{slug}:{ts // 8}"
         if not claim_fn(mkey, dry_run=True):
             continue
-        fp = os.path.join(work_dir, f"clip_probe_{idx:02d}_{t_i}.jpg")
+        fp = os.path.join(work_dir, f"apple_probe_{idx:02d}_{t_i}.jpg")
         try:
             subprocess.run(
-                ["ffmpeg", "-y", "-ss", str(ts), "-i", stream_url, "-frames:v", "1", "-q:v", "4", fp],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8
+                ["ffmpeg", "-y", "-ss", str(ts), "-i", purl, "-frames:v", "1", "-q:v", "4", fp],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
             )
             if os.path.exists(fp) and os.path.getsize(fp) > 8000:
                 cand_frames.append((ts, mkey, fp))
@@ -538,7 +478,9 @@ def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, na
         return None, None
 
     if not state["vision_blocked"]:
-        best_idx = _vision_pick_best_image([fp for _, _, fp in cand_frames], expected_subject, narration, state, min_score=7)
+        best_idx = _vision_pick_best_image(
+            [fp for _, _, fp in cand_frames], expected_subject, narration, state, min_score=6
+        )
         if best_idx is None:
             return None, None
     else:
@@ -548,29 +490,213 @@ def _extract_unique_moving_scene_clip(scene_query, yt_keys, expected_subject, na
     if not claim_fn(chosen_key, dry_run=False):
         return None, None
 
+    vf = (
+        f"split=2[bg][fg];"
+        f"[bg]scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,crop={VIDEO_W}:{VIDEO_H},"
+        f"gblur=sigma=28,eq=brightness=-0.18[bgb];"
+        f"[fg]scale={VIDEO_W}:-2:flags=lanczos,eq=contrast=1.06:saturation=1.06[fgs];"
+        f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2+30,fps={FPS},tpad=stop_mode=clone:stop_duration=2,setsar=1,format=yuv420p"
+    )
     try:
-        vf = (
-            f"split=2[bg][fg];"
-            f"[bg]scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,crop={VIDEO_W}:{VIDEO_H},"
-            f"gblur=sigma=28,eq=brightness=-0.18[bgb];"
-            f"[fg]scale={VIDEO_W}:-2,eq=contrast=1.06:saturation=1.06[fgs];"
-            f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2+30,fps={FPS},tpad=stop_mode=clone:stop_duration=2,setsar=1,format=yuv420p"
-        )
         subprocess.run(
             [
-                "ffmpeg", "-y", "-ss", str(chosen_ts), "-t", f"{dur + 0.15:.3f}", "-i", stream_url,
+                "ffmpeg", "-y", "-ss", str(chosen_ts), "-t", f"{dur + 0.15:.3f}", "-i", purl,
                 "-an", "-vf", vf,
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-t", f"{dur:.3f}", out_mp4
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-t", f"{dur:.3f}", out_mp4,
             ],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=16
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=18,
         )
         if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 35000:
             with state["budget_lock"]:
-                state["yt_clips_left"] = max(0, state.get("yt_clips_left", 0) - 1)
+                state["auto_clips_left"] = max(0, state.get("auto_clips_left", 0) - 1)
             return out_mp4, chosen_key
     except Exception:
         pass
     return None, None
+
+
+def _extract_giphy_studio_clip(resolved_ent, expected_subject, narration, dur, out_mp4, work_dir, idx, claim_fn, state):
+    """Fetch official studio moving MP4 clips via GIPHY API (static key, never expires, Vision-filtered against text/memes)."""
+    if not GIPHY_API_KEY or state.get("giphy_blocked") or state.get("auto_clips_left", 0) <= 0:
+        return None, None
+
+    queries = []
+    q1 = _clean_clip_query(resolved_ent, expected_subject)
+    q2 = _clean_clip_query(resolved_ent, "")
+    if q1:
+        queries.append(q1)
+    if q2 and q2.lower() != q1.lower():
+        queries.append(q2)
+
+    ent_toks = _vault_tokens(f"{resolved_ent} {expected_subject}")
+    candidates = []
+    seen_ids = set()
+
+    for q in queries:
+        try:
+            r = requests.get(
+                "https://api.giphy.com/v1/gifs/search",
+                params={"api_key": GIPHY_API_KEY, "q": q, "limit": 18, "rating": "pg-13", "lang": "en"},
+                headers=HTTP_HEADERS,
+                timeout=(4, 8),
+            )
+            if r.status_code in (401, 403, 429):
+                state["giphy_blocked"] = True
+                print(f"[GIPHY BLOCKED] HTTP {r.status_code}: {r.text[:140]}", flush=True)
+                return None, None
+            if r.status_code != 200:
+                continue
+            for item in r.json().get("data") or []:
+                gid = item.get("id")
+                if not gid or gid in seen_ids or item.get("is_sticker"):
+                    continue
+                mkey = f"giphy:{gid}"
+                if not claim_fn(mkey, dry_run=True):
+                    continue
+                imgs = item.get("images") or {}
+                mp4_obj = imgs.get("original_mp4") or imgs.get("looping") or imgs.get("downsized_small") or {}
+                mp4_url = (mp4_obj.get("mp4") or "").strip()
+                if not mp4_url:
+                    continue
+                try:
+                    w = int(mp4_obj.get("width") or (imgs.get("original") or {}).get("width") or 0)
+                    h = int(mp4_obj.get("height") or (imgs.get("original") or {}).get("height") or 0)
+                except ValueError:
+                    w, h = 0, 0
+                if w < 320 or (h > 0 and w < h * 0.9):
+                    continue
+
+                title = (item.get("title") or "").strip()
+                if _GIPHY_MEME_REJECT_RE.search(title):
+                    continue
+
+                user = item.get("user") or {}
+                uname = (item.get("username") or user.get("username") or "").lower().strip()
+                is_verified = bool(user.get("is_verified"))
+
+                score = 0
+                if uname in _GIPHY_STUDIO_ACCOUNTS:
+                    score += 45
+                elif is_verified:
+                    score += 25
+                score += len(_vault_tokens(f"{title} {uname}") & ent_toks) * 10
+                if w >= 480:
+                    score += 10
+                if score < 15:
+                    continue
+
+                seen_ids.add(gid)
+                candidates.append((score, gid, mkey, mp4_url, is_verified, uname))
+        except Exception as e:
+            print(f"[GIPHY SEARCH EXC] {q}: {e}", flush=True)
+            continue
+        if len(candidates) >= 6:
+            break
+
+    if not candidates:
+        return None, None
+
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    probed = []
+    for c_i, (score, gid, mkey, mp4_url, is_verified, uname) in enumerate(candidates[:4]):
+        raw_mp4 = os.path.join(work_dir, f"giphy_raw_{idx:02d}_{c_i}.mp4")
+        probe_jpg = os.path.join(work_dir, f"giphy_probe_{idx:02d}_{c_i}.jpg")
+        try:
+            rr = requests.get(mp4_url, headers=HTTP_HEADERS, timeout=(4, 10))
+            if rr.status_code != 200 or len(rr.content) < 25000:
+                continue
+            with open(raw_mp4, "wb") as f:
+                f.write(rr.content)
+            cdur = _probe_video_duration(raw_mp4)
+            if cdur < 1.3:
+                continue
+            mid_t = max(0.2, cdur * 0.45)
+            subprocess.run(
+                ["ffmpeg", "-y", "-ss", f"{mid_t:.2f}", "-i", raw_mp4, "-frames:v", "1", "-q:v", "4", probe_jpg],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8,
+            )
+            if os.path.exists(probe_jpg) and os.path.getsize(probe_jpg) > 5000:
+                probed.append((gid, mkey, raw_mp4, probe_jpg, is_verified, uname))
+        except Exception:
+            continue
+        if len(probed) >= 3:
+            break
+
+    if not probed:
+        return None, None
+
+    if not state["vision_blocked"]:
+        best_i = _vision_pick_best_image(
+            [p[3] for p in probed],
+            f"{expected_subject} (clean live-action movie/TV footage with ZERO overlaid text or meme captions)",
+            narration,
+            state,
+            min_score=6,
+        )
+        if best_i is None:
+            return None, None
+    else:
+        # Without Vision, accept only verified studio accounts so meme text never slips in
+        verified_idxs = [i for i, p in enumerate(probed) if p[4]]
+        if not verified_idxs:
+            return None, None
+        best_i = verified_idxs[0]
+
+    gid, chosen_key, chosen_raw, _, _, uname = probed[best_i]
+    if not claim_fn(chosen_key, dry_run=False):
+        return None, None
+
+    vf = (
+        f"split=2[bg][fg];"
+        f"[bg]scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,crop={VIDEO_W}:{VIDEO_H},"
+        f"gblur=sigma=28,eq=brightness=-0.18[bgb];"
+        f"[fg]scale={VIDEO_W}:-2:flags=lanczos,eq=contrast=1.06:saturation=1.06[fgs];"
+        f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2+30,fps={FPS},setsar=1,format=yuv420p"
+    )
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-stream_loop", "-1", "-i", chosen_raw,
+                "-an", "-vf", vf,
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-t", f"{dur:.3f}", out_mp4,
+            ],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=16,
+        )
+        if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 35000:
+            with state["budget_lock"]:
+                state["auto_clips_left"] = max(0, state.get("auto_clips_left", 0) - 1)
+            return out_mp4, chosen_key
+    except Exception as e:
+        print(f"[GIPHY RENDER ERR] {gid}: {e}", flush=True)
+    return None, None
+
+
+def test_auto_clips_live():
+    """Fast 3-second diagnostic for /admin/test-clips (0 FLUX Neurons, verifies GIPHY + Apple TV previews)."""
+    res = {"giphy_key_set": bool(GIPHY_API_KEY), "giphy_samples": {}, "apple_tv_ok": False}
+    if GIPHY_API_KEY:
+        for q in ("Deadpool Wolverine", "Harry Potter Hogwarts", "Dune Sandworm"):
+            try:
+                r = requests.get(
+                    "https://api.giphy.com/v1/gifs/search",
+                    params={"api_key": GIPHY_API_KEY, "q": q, "limit": 8, "rating": "pg-13", "lang": "en"},
+                    timeout=8,
+                )
+                if r.status_code == 200:
+                    items = r.json().get("data") or []
+                    mp4s = [it for it in items if not it.get("is_sticker") and ((it.get("images") or {}).get("original_mp4") or {}).get("mp4")]
+                    verified = [it.get("username") for it in mp4s if (it.get("user") or {}).get("is_verified")]
+                    res["giphy_samples"][q] = {"mp4_count": len(mp4s), "verified_channels": verified[:4]}
+                else:
+                    res["giphy_samples"][q] = {"error": f"HTTP {r.status_code}"}
+            except Exception as e:
+                res["giphy_samples"][q] = {"error": str(e)}
+
+    tmp_state = {"budget_lock": threading.Lock(), "apple_cache": {}}
+    apple_u = _fetch_apple_preview_url("House of the Dragon", tmp_state)
+    res["apple_tv_ok"] = bool(apple_u)
+    res["ok"] = bool(apple_u) or any((v.get("mp4_count") or 0) > 0 for v in res["giphy_samples"].values())
+    return res
 
 
 _VAULT_STOPWORDS = {
@@ -767,22 +893,20 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if v_path:
                 return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
-        if idx < last_idx and not state["ytdlp_blocked"] and state.get("yt_clips_left", 0) > 0:
-            clip_mp4 = os.path.join(work_dir, f"real_clip_{idx:02d}.mp4")
-            mp4_p, mkey = _extract_unique_moving_scene_clip(
-                beat.get("scene_clip_query") or f"{resolved_ent} {expected} scene",
-                assets.get("yt_keys", []),
-                expected,
-                beat.get("narration", ""),
-                dur,
-                clip_mp4,
-                work_dir,
-                idx,
-                claim_fn,
-                state,
+        if idx < last_idx and state.get("auto_clips_left", 0) > 0:
+            apple_mp4 = os.path.join(work_dir, f"apple_clip_{idx:02d}.mp4")
+            a_path, a_key = _extract_apple_preview_clip(
+                resolved_ent, expected, beat.get("narration", ""), dur, apple_mp4, work_dir, idx, claim_fn, state
             )
-            if mp4_p:
-                return idx, mp4_p, True, f"real_video:{resolved_ent}", mkey
+            if a_path:
+                return idx, a_path, True, f"real_apple_clip:{resolved_ent}", a_key
+
+            giphy_mp4 = os.path.join(work_dir, f"giphy_clip_{idx:02d}.mp4")
+            g_path, g_key = _extract_giphy_studio_clip(
+                resolved_ent, expected, beat.get("narration", ""), dur, giphy_mp4, work_dir, idx, claim_fn, state
+            )
+            if g_path:
+                return idx, g_path, True, f"real_giphy_clip:{resolved_ent}", g_key
 
         stills = assets.get("stills", [])
         unused_stills = [u for u in stills if claim_fn(f"tmdb:{os.path.basename(u)}", dry_run=True)]
@@ -1240,17 +1364,14 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     )
     reserved_body = min(3, explicit_body_ai)
     spare_body = max(0, 3 - reserved_body)
-    print(f"[VISUAL INIT] gcs_vault_clips={len(vault_ctx['blobs'])} enable_ytdlp={ENABLE_YTDLP} explicit_body_ai={explicit_body_ai} reserved_body={reserved_body}", flush=True)
+    print(f"[VISUAL INIT] giphy={bool(GIPHY_API_KEY)} gcs_vault_clips={len(vault_ctx['blobs'])} explicit_body_ai={explicit_body_ai} reserved_body={reserved_body}", flush=True)
     state = {
         "vault": vault_ctx,
         "vault_clips_left": 5,
         "session_vault_used": set(),
-        "ytdlp_blocked": (not ENABLE_YTDLP),
-        "ytdlp_skip_logged": (not ENABLE_YTDLP),
-        "pot_available": False,
-        "pot_blocked": True,
-        "cookies_blocked": False,
-        "yt_clips_left": 3,
+        "apple_cache": {},
+        "giphy_blocked": False,
+        "auto_clips_left": 5,
         "vision_blocked": False,
         "cf_blocked": False,
         "hook_ai_left": 1,
