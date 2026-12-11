@@ -21,6 +21,7 @@ def _normalize_tts_narration(text):
     """Fix TTS pronunciation of multiverse numbers & slot times without altering on-screen captions."""
     t = str(text or "")
     t = re.sub(r"\bEarth[-\s]?616\b", "Earth six one six", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<![:\$#\d])\b616\b", "six one six", t)
     t = re.sub(r"\bEarth[-\s]?828\b", "Earth eight two eight", t, flags=re.IGNORECASE)
     t = re.sub(r"\bEarth[-\s]?10,?005\b", "Earth ten thousand and five", t, flags=re.IGNORECASE)
     t = re.sub(r"\b6:16\b", "six sixteen", t)
@@ -116,7 +117,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v16.4", "elapsed_sec": elapsed,
+            "status": "success", "version": "v16.5", "elapsed_sec": elapsed,
             "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "music_query": music_query,
             "bgm_source": bgm_source, "real_pct": real_pct, "ai_pct": ai_pct,
@@ -138,7 +139,15 @@ def health():
     from visual_composer import _pot_server_healthy
     return jsonify({
         "status": "ok",
-        "version": "v16.4",
+        "version": "v16.5",
         "pot_server": "ok" if _pot_server_healthy() else "down",
         "yt_cookies": "set" if os.environ.get("YT_COOKIES_B64", "").strip() else "unset",
     }), 200
+
+
+@app.route("/admin/test-ytdlp", methods=["POST", "GET"])
+def admin_test_ytdlp():
+    from visual_composer import test_ytdlp_live
+    url = request.args.get("url", "https://www.youtube.com/watch?v=jNQXAC9IVRw").strip()
+    res = test_ytdlp_live(url)
+    return jsonify(res), (200 if res.get("ok") else 502)

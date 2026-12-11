@@ -259,8 +259,10 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                     b for b in ir.json().get("backdrops", [])[:30]
                     if b.get("iso_639_1") is None and b.get("file_path") and float(b.get("aspect_ratio") or 1.77) >= 1.70
                 ]
-                # Skip top 3 highest-voted backdrops when enough exist (typically theatrical ensemble key art)
-                if len(clean_bds) > 6:
+                # Skip top 6 highest-voted backdrops on movies with deep galleries (usually floating-head posters/key art)
+                if len(clean_bds) > 12:
+                    clean_bds = clean_bds[6:]
+                elif len(clean_bds) > 6:
                     clean_bds = clean_bds[3:]
                 elif len(clean_bds) > 4:
                     clean_bds = clean_bds[2:]
@@ -381,8 +383,38 @@ def _pot_server_healthy():
         return False
 
 
+def test_ytdlp_live(test_url="https://www.youtube.com/watch?v=jNQXAC9IVRw"):
+    """Fast 5-second diagnostic for /admin/test-ytdlp (burns 0 FLUX Neurons)."""
+    ck = _get_yt_cookies_path()
+    pot_ok = _pot_server_healthy()
+    cmd = [
+        "yt-dlp", "-v", "--no-playlist", "--force-ipv4",
+        "--js-runtimes", "deno",
+        "--extractor-args", "youtube:player_client=mweb,tv,web",
+        "--print", "id", "--print", "urls",
+        "-f", "best[height<=720][ext=mp4]/best[height<=720]",
+    ]
+    if ck:
+        cmd.extend(["--cookies", ck])
+    cmd.append(test_url)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=22)
+        out_lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+        pot_lines = [ln.strip() for ln in (proc.stderr or "").splitlines() if "pot" in ln.lower() or "error:" in ln.lower()]
+        ok = len(out_lines) >= 2 and out_lines[1].startswith("http")
+        return {
+            "ok": ok,
+            "pot_server": pot_ok,
+            "cookies_set": bool(ck),
+            "video_id": out_lines[0] if ok else None,
+            "pot_and_errors": pot_lines[-8:],
+        }
+    except Exception as e:
+        return {"ok": False, "pot_server": pot_ok, "cookies_set": bool(ck), "error": str(e)}
+
+
 def _resolve_ytdlp_stream_fast(target, state):
-    """Serialized yt-dlp resolver: anonymous ytsearch5 -> PO Token (no cookies) first -> cookies fallback."""
+    """Serialized yt-dlp resolver: anonymous ytsearch5 -> Cookies + bgutil PO Token combined (no typo retry storm)."""
     if state["ytdlp_blocked"]:
         return None, None
     ck = _get_yt_cookies_path()
@@ -403,7 +435,6 @@ def _resolve_ytdlp_stream_fast(target, state):
             raw_q = target.split(":", 1)[1].strip()
             if not re.search(r"\b(clip|scene|4k|hd)\b", raw_q, flags=re.I):
                 raw_q = f"{raw_q} movie scene clip HD"
-            # Anonymous flat-playlist search (never burns cookie trust)
             search_cmd = [
                 "yt-dlp", "--flat-playlist", "--no-warnings", "--force-ipv4",
                 "--js-runtimes", "deno",
@@ -422,21 +453,23 @@ def _resolve_ytdlp_stream_fast(target, state):
                 print(f"[YTDLP SEARCH SKIP] {e}", flush=True)
                 return None, None
 
+        # Primary strategy: Cookies + live bgutil PO Token server working together
         strategies = []
-        if pot_ok and not state.get("pot_blocked"):
-            strategies.append(("pot_only", [
+        if ck and not state.get("cookies_blocked"):
+            strategies.append(("cookies", [
                 "yt-dlp", "--no-playlist", "--no-warnings", "--force-ipv4",
-                "--js-runtimes", "deno", "--sleep-requests", "1.5",
+                "--js-runtimes", "deno", "--sleep-requests", "2",
+                "--cookies", ck,
+                "--extractor-args", "youtube:player_client=mweb,tv,web",
                 "--print", "id", "--print", "urls",
                 "-f", "best[height<=720][ext=mp4]/best[height<=720]",
                 watch_url,
             ]))
-        if ck and not state.get("cookies_blocked"):
-            strategies.append(("cookies", [
+        if pot_ok and not state.get("pot_blocked"):
+            strategies.append(("pot", [
                 "yt-dlp", "--no-playlist", "--no-warnings", "--force-ipv4",
-                "--js-runtimes", "deno", "--sleep-requests", "1.5",
-                "--cookies", ck,
-                "--extractor-args", "youtubepot-bgutilhttp:base_url=http://127.0.0.1:9",
+                "--js-runtimes", "deno", "--sleep-requests", "2",
+                "--extractor-args", "youtube:player_client=mweb,tv",
                 "--print", "id", "--print", "urls",
                 "-f", "best[height<=720][ext=mp4]/best[height<=720]",
                 watch_url,
@@ -454,17 +487,17 @@ def _resolve_ytdlp_stream_fast(target, state):
                 if len(lines) >= 2 and lines[1].startswith("http"):
                     print(f"[YTDLP OK] mode={mode_name} id={lines[0]}", flush=True)
                     return lines[0], lines[1]
-                err_snip = (proc.stderr or "").strip().replace("\n", " ")[:200]
+                err_snip = (proc.stderr or "").strip().replace("\n", " ")[:220]
                 last_err = f"{mode_name}: {err_snip}"
-                if "Sign in to confirm" in err_snip or "bot" in err_snip.lower():
+                if "not a bot" in err_snip.lower() or "sign in to confirm" in err_snip.lower():
                     state[f"{mode_name}_blocked"] = True
                     print(f"[YTDLP AUTH BLOCK] {last_err}", flush=True)
             except Exception as e:
                 last_err = f"{mode_name}: {e}"
                 print(f"[YTDLP EXC] {last_err}", flush=True)
 
-        if (not pot_ok or state.get("pot_blocked")) and (not ck or state.get("cookies_blocked")):
-            print(f"[YTDLP CIRCUIT OPEN] All auth modes blocked ({last_err})", flush=True)
+        if (not ck or state.get("cookies_blocked")) and (not pot_ok or state.get("pot_blocked")):
+            print(f"[YTDLP CIRCUIT OPEN] Stopping clip fetches for this Short ({last_err})", flush=True)
             state["ytdlp_blocked"] = True
     return None, None
 
@@ -605,16 +638,33 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             cand_entities.append(ent_name)
 
     for ent_name in cand_entities:
-        for u in (entity_cache.get(ent_name) or {}).get("stills", []):
-            k = f"tmdb:{os.path.basename(u)}"
-            if claim_fn(k, dry_run=True):
-                try:
-                    r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
-                    if r.status_code == 200 and len(r.content) > 15000 and claim_fn(k, dry_run=False):
-                        if _frame_image_9x16(r.content, out_jpg):
-                            return idx, out_jpg, False, f"real_tmdb_budget_cap:{ent_name}", k
-                except Exception:
-                    continue
+        unused = [
+            u for u in (entity_cache.get(ent_name) or {}).get("stills", [])
+            if claim_fn(f"tmdb:{os.path.basename(u)}", dry_run=True)
+        ]
+        if not unused:
+            continue
+        cands = []
+        for c_i, u in enumerate(unused[:3]):
+            try:
+                r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
+                if r.status_code == 200 and len(r.content) > 15000:
+                    cp = os.path.join(work_dir, f"cap_cand_{idx:02d}_{c_i}.jpg")
+                    if _frame_image_9x16(r.content, cp):
+                        cands.append((f"tmdb:{os.path.basename(u)}", cp))
+            except Exception:
+                continue
+        if not cands:
+            continue
+        pick = None
+        if not state["vision_blocked"]:
+            pick = _vision_pick_best_image([cp for _, cp in cands], expected, beat.get("narration", ""), state, min_score=5)
+        if pick is None:
+            pick = 0
+        chosen_k, chosen_cp = cands[pick]
+        if claim_fn(chosen_k, dry_run=False):
+            os.replace(chosen_cp, out_jpg)
+            return idx, out_jpg, False, f"real_tmdb_budget_cap:{ent_name}", chosen_k
 
     for ent_name in cand_entities:
         stills_list = (entity_cache.get(ent_name) or {}).get("stills", [])
@@ -1013,7 +1063,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
         "pot_available": pot_ok,
         "pot_blocked": False,
         "cookies_blocked": False,
-        "yt_clips_left": 5,
+        "yt_clips_left": 3,
         "vision_blocked": False,
         "cf_blocked": False,
         "hook_ai_left": 1,
