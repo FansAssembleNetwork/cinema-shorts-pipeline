@@ -64,6 +64,15 @@ def run_pipeline():
         beats = script.get("beats", [])
         if not beats:
             raise RuntimeError("Script engine returned zero beats.")
+        for b in beats:
+            if b.get("narration"):
+                txt = str(b["narration"]).strip()
+                txt = re.sub(r"\bEarth[-\s]+six(?:\s+hundred)?(?:\s+and)?\s+sixteen\b", "Earth-616", txt, flags=re.IGNORECASE)
+                txt = re.sub(r"\bEarth[-\s]+six\s+one\s+six\b", "Earth-616", txt, flags=re.IGNORECASE)
+                txt = re.sub(r"\bPart\s+two\b", "Part 2", txt, flags=re.IGNORECASE)
+                txt = re.sub(r"\bPart\s+one\b", "Part 1", txt, flags=re.IGNORECASE)
+                txt = re.sub(r"\?{2,}", "?", re.sub(r"!{2,}", "!", txt))
+                b["narration"] = txt
 
         print(f"[STAGE 4] Building audio & movie music (+{time.time()-t_start:.1f}s)", flush=True)
         music_query = script.get("music_search_query") or f"{topic['upcoming_title']} theme"
@@ -117,7 +126,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v17.0", "elapsed_sec": elapsed,
+            "status": "success", "version": "v17.1", "elapsed_sec": elapsed,
             "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "music_query": music_query,
             "bgm_source": bgm_source, "real_pct": real_pct, "ai_pct": ai_pct,
@@ -140,7 +149,7 @@ def health():
     vault = _load_gcs_vault()
     return jsonify({
         "status": "ok",
-        "version": "v17.0",
+        "version": "v17.1",
         "giphy_api": "set" if GIPHY_API_KEY else "unset",
         "apple_previews": "enabled",
         "gcs_vault_bucket": GCS_CLIP_BUCKET or "unset",
