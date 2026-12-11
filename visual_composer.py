@@ -517,14 +517,13 @@ def _extract_apple_preview_clip(resolved_ent, expected_subject, narration, dur, 
 
 
 def _render_nonloop_montage(selected_clips, dur, out_mp4):
-    """Stitch 1-3 DISTINCT clips end-to-end with clean edge/subtitle crop and ZERO looping."""
+    """Stitch 1-5 DISTINCT clips end-to-end with clean edge/subtitle crop and ZERO looping."""
     if not selected_clips:
         return False
 
-    # Compute smooth per-clip durations (max 1.18x gentle cinematic slow-mo, NEVER looping)
-    max_caps = [min(cd * 1.18, dur) for _, _, _, cd in selected_clips]
+    max_caps = [min(cd * 1.25, dur) for _, _, _, cd in selected_clips]
     total_cap = sum(max_caps)
-    if total_cap < dur - 0.15:
+    if total_cap < dur * 0.78:
         return False
 
     inputs = []
@@ -535,20 +534,19 @@ def _render_nonloop_montage(selected_clips, dur, out_mp4):
     for k, (_, _, raw_mp4, cdur) in enumerate(selected_clips):
         inputs.extend(["-i", raw_mp4])
         if k == n - 1:
-            seg_d = max(0.8, remaining)
+            seg_d = max(0.7, remaining)
         else:
             share = dur * (max_caps[k] / total_cap)
-            seg_d = max(1.2, min(max_caps[k], share))
+            seg_d = max(0.9, min(max_caps[k], share))
             remaining -= seg_d
 
-        # Subtle slow-mo only if seg_d slightly exceeds raw clip duration (capped at 1.18x)
-        slow = min(1.18, max(1.0, seg_d / max(0.5, cdur)))
-        raw_cut = min(cdur, seg_d / slow + 0.05)
+        slow = min(1.25, max(1.0, seg_d / max(0.4, cdur)))
+        raw_cut = min(cdur, seg_d / slow + 0.08)
 
-        # Trim bottom 18% + outer 3% margins to strip burned-in subtitles & Blu-Ray/logo corners
+        # Reset PTS BEFORE trim so clips with non-zero start timestamps never render blank
         crop_f = "crop=trunc(iw*0.94/2)*2:trunc(ih*0.80/2)*2:trunc(iw*0.03/2)*2:trunc(ih*0.02/2)*2"
         fc.append(
-            f"[{k}:v]trim=0:{raw_cut:.3f},setpts=(PTS-STARTPTS)*{slow:.3f},{crop_f},fps={FPS},split=2[bg{k}][fg{k}]"
+            f"[{k}:v]setpts=PTS-STARTPTS,trim=0:{raw_cut:.3f},setpts=(PTS-STARTPTS)*{slow:.3f},{crop_f},fps={FPS},split=2[bg{k}][fg{k}]"
         )
         fc.append(
             f"[bg{k}]scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,"
@@ -564,10 +562,10 @@ def _render_nonloop_montage(selected_clips, dur, out_mp4):
     if n > 1:
         concat_in = "".join(f"[v{k}]" for k in range(n))
         fc.append(
-            f"{concat_in}concat=n={n}:v=1:a=0,tpad=stop_mode=clone:stop_duration=0.4,trim=0:{dur:.3f},setpts=PTS-STARTPTS[vout]"
+            f"{concat_in}concat=n={n}:v=1:a=0,tpad=stop_mode=clone:stop_duration=1.2,trim=0:{dur:.3f},setpts=PTS-STARTPTS[vout]"
         )
     else:
-        fc.append(f"[v0]tpad=stop_mode=clone:stop_duration=0.4,trim=0:{dur:.3f},setpts=PTS-STARTPTS[vout]")
+        fc.append(f"[v0]tpad=stop_mode=clone:stop_duration=1.2,trim=0:{dur:.3f},setpts=PTS-STARTPTS[vout]")
 
     try:
         subprocess.run(
@@ -578,9 +576,13 @@ def _render_nonloop_montage(selected_clips, dur, out_mp4):
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
                 "-t", f"{dur:.3f}", out_mp4,
             ],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=22,
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=26,
         )
         return os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 35000
+    except subprocess.CalledProcessError as e:
+        err_tail = (e.stderr or "").strip().replace("\n", " ")[-240:]
+        print(f"[MONTAGE FFMPEG ERR] {err_tail}", flush=True)
+        return False
     except Exception as e:
         print(f"[MONTAGE RENDER ERR] {e}", flush=True)
         return False
@@ -595,7 +597,7 @@ def _search_giphy_cached(query, state):
     try:
         r = requests.get(
             "https://api.giphy.com/v1/gifs/search",
-            params={"api_key": GIPHY_API_KEY, "q": query, "limit": 25, "rating": "pg-13", "lang": "en"},
+            params={"api_key": GIPHY_API_KEY, "q": query, "limit": 30, "rating": "pg-13", "lang": "en"},
             headers=HTTP_HEADERS,
             timeout=(4, 8),
         )
@@ -613,17 +615,21 @@ def _search_giphy_cached(query, state):
 
 
 def _extract_giphy_studio_clip(resolved_ent, expected_subject, narration, dur, out_mp4, work_dir, idx, claim_fn, state):
-    """Build a non-repeating 1-to-3 shot studio montage for this beat (NEVER loops any clip)."""
+    """Build a non-repeating 2-to-5 shot studio montage for this beat (NEVER loops, never starves on repeated topics)."""
     if not GIPHY_API_KEY or state.get("giphy_blocked") or state.get("auto_clips_left", 0) <= 0:
         return None, None
 
+    session_used = state.setdefault("session_giphy_used", set())
+
     queries = []
-    q1 = _clean_clip_query(resolved_ent, expected_subject)
-    q2 = _clean_clip_query(resolved_ent, "")
-    if q1:
-        queries.append(q1)
-    if q2 and q2.lower() != q1.lower():
-        queries.append(q2)
+    for raw_q in (
+        _clean_clip_query(resolved_ent, expected_subject),
+        _clean_clip_query(resolved_ent, ""),
+        (_clean_clip_query(resolved_ent, "").split() or [""])[0],
+    ):
+        q = (raw_q or "").strip()
+        if q and len(q) >= 3 and q.lower() not in [x.lower() for x in queries]:
+            queries.append(q)
 
     ent_toks = _vault_tokens(f"{resolved_ent} {expected_subject}")
     candidates = []
@@ -635,8 +641,10 @@ def _extract_giphy_studio_clip(resolved_ent, expected_subject, narration, dur, o
             if not gid or gid in seen_ids or item.get("is_sticker"):
                 continue
             mkey = f"giphy:{gid}"
-            if not claim_fn(mkey, dry_run=True):
-                continue
+            with state["budget_lock"]:
+                if mkey in session_used:
+                    continue
+
             imgs = item.get("images") or {}
             mp4_obj = imgs.get("original_mp4") or imgs.get("looping") or imgs.get("downsized_small") or {}
             mp4_url = (mp4_obj.get("mp4") or "").strip()
@@ -647,7 +655,7 @@ def _extract_giphy_studio_clip(resolved_ent, expected_subject, narration, dur, o
                 h = int(mp4_obj.get("height") or (imgs.get("original") or {}).get("height") or 0)
             except ValueError:
                 w, h = 0, 0
-            if w < 320 or (h > 0 and w < h * 0.95):
+            if w < 260 or (h > 0 and w < h * 0.92):
                 continue
 
             title = (item.get("title") or "").strip()
@@ -658,127 +666,148 @@ def _extract_giphy_studio_clip(resolved_ent, expected_subject, narration, dur, o
             user = item.get("user") or {}
             uname = (item.get("username") or user.get("username") or "").lower().strip()
             is_verified = bool(user.get("is_verified"))
+            is_fresh = claim_fn(mkey, dry_run=True)
 
             score = 0
+            if is_fresh:
+                score += 20
             if uname in _GIPHY_STUDIO_ACCOUNTS:
                 score += 45
             elif is_verified:
                 score += 25
-            score += len(_vault_tokens(f"{title} {uname}") & ent_toks) * 10
+            score += len(_vault_tokens(f"{title} {uname}") & ent_toks) * 8
             if w >= 480:
-                score += 10
-            if score < 15:
+                score += 8
+            if score < 8:
                 continue
 
             seen_ids.add(gid)
-            candidates.append((score, gid, mkey, mp4_url, is_verified, uname))
+            candidates.append((score, is_fresh, gid, mkey, mp4_url, is_verified, uname))
 
     if not candidates:
+        print(f"[GIPHY MISS] beat={idx} ent={resolved_ent!r} queries={queries} candidates=0", flush=True)
         return None, None
 
     candidates.sort(key=lambda x: x[0], reverse=True)
     probed = []
-    for c_i, (score, gid, mkey, mp4_url, is_verified, uname) in enumerate(candidates[:10]):
+    for c_i, (score, is_fresh, gid, mkey, mp4_url, is_verified, uname) in enumerate(candidates[:14]):
         raw_mp4 = os.path.join(work_dir, f"giphy_raw_{idx:02d}_{c_i}.mp4")
         probe_jpg = os.path.join(work_dir, f"giphy_probe_{idx:02d}_{c_i}.jpg")
         try:
             rr = requests.get(mp4_url, headers=HTTP_HEADERS, timeout=(4, 10))
-            if rr.status_code != 200 or len(rr.content) < 25000:
+            if rr.status_code != 200 or len(rr.content) < 15000:
                 continue
             with open(raw_mp4, "wb") as f:
                 f.write(rr.content)
             cdur = _probe_video_duration(raw_mp4)
-            if cdur < 1.65:
+            if cdur < 0.95:
                 continue
-            mid_t = max(0.2, cdur * 0.45)
+            mid_t = max(0.15, cdur * 0.45)
             subprocess.run(
                 ["ffmpeg", "-y", "-ss", f"{mid_t:.2f}", "-i", raw_mp4, "-frames:v", "1", "-q:v", "4", probe_jpg],
                 check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8,
             )
-            if os.path.exists(probe_jpg) and os.path.getsize(probe_jpg) > 5000:
-                probed.append((gid, mkey, raw_mp4, probe_jpg, is_verified, uname, cdur))
+            if os.path.exists(probe_jpg) and os.path.getsize(probe_jpg) > 4000:
+                probed.append((gid, mkey, raw_mp4, probe_jpg, is_verified, is_fresh, uname, cdur))
         except Exception:
             continue
-        if len(probed) >= 6:
+        if len(probed) >= 8:
             break
 
     if not probed:
+        print(f"[GIPHY MISS] beat={idx} ent={resolved_ent!r} candidates={len(candidates)} probed=0", flush=True)
         return None, None
 
-    # Pick lead clip via Vision (if online) or longest verified clip
+    # Pick lead clip via Vision (if online) or best verified/longest clip
     lead_i = None
     if not state["vision_blocked"]:
         lead_i = _vision_pick_best_image(
             [p[3] for p in probed[:4]],
-            f"{expected_subject} (clean live-action footage with ZERO subtitles, ZERO logos, ZERO 'Blu-Ray' or text)",
+            f"{expected_subject} (clean live-action footage without meme captions or logos)",
             narration,
             state,
-            min_score=6,
+            min_score=5,
         )
     if lead_i is None:
         verified_idxs = [i for i, p in enumerate(probed) if p[4]]
-        if not verified_idxs:
-            return None, None
-        lead_i = max(verified_idxs, key=lambda i: probed[i][6])
+        pool = verified_idxs if verified_idxs else list(range(len(probed)))
+        lead_i = max(pool, key=lambda i: (probed[i][5], probed[i][7]))
 
-    # Assemble 1-3 distinct clips whose combined non-looping duration covers `dur`
-    ordered = [probed[lead_i]] + [p for i, p in enumerate(probed) if i != lead_i and p[4]]
-    if len(ordered) < 2:
-        ordered = [probed[lead_i]] + [p for i, p in enumerate(probed) if i != lead_i]
+    # Order remaining clips: verified + fresh first, then verified reuse, then remaining
+    others = [p for i, p in enumerate(probed) if i != lead_i]
+    others.sort(key=lambda p: (p[4], p[5], p[7]), reverse=True)
+    ordered = [probed[lead_i]] + others
 
     picked = []
     covered = 0.0
-    for gid, mkey, raw_mp4, _, _, _, cdur in ordered:
-        if not claim_fn(mkey, dry_run=True):
-            continue
+    for gid, mkey, raw_mp4, _, _, is_fresh, _, cdur in ordered:
+        with state["budget_lock"]:
+            if mkey in session_used:
+                continue
         picked.append((gid, mkey, raw_mp4, cdur))
-        covered += cdur * 1.18
-        if covered >= dur or len(picked) >= 3:
+        covered += cdur * 1.25
+        if covered >= dur or len(picked) >= 5:
             break
 
-    # Strict zero-loop rule: if distinct clips cannot cover the beat without looping, skip GIPHY for this beat
-    if covered < dur - 0.15:
+    if covered < dur * 0.78:
+        print(f"[GIPHY SHORT] beat={idx} ent={resolved_ent!r} probed={len(probed)} picked={len(picked)} covered={covered:.2f}s < dur={dur:.2f}s", flush=True)
         return None, None
+
+    # Reserve inside this Short so no two beats ever share a clip
+    with state["budget_lock"]:
+        for _, mkey, _, _ in picked:
+            if mkey in session_used:
+                return None, None
+        for _, mkey, _, _ in picked:
+            session_used.add(mkey)
 
     claimed_keys = []
     for _, mkey, _, _ in picked:
         if claim_fn(mkey, dry_run=False):
             claimed_keys.append(mkey)
-        else:
-            return None, None
 
     if _render_nonloop_montage(picked, dur, out_mp4):
         with state["budget_lock"]:
             state["auto_clips_left"] = max(0, state.get("auto_clips_left", 0) - 1)
-        return out_mp4, ",".join(claimed_keys)
+        print(f"[GIPHY OK] beat={idx} ent={resolved_ent!r} shots={len(picked)} covered={covered:.2f}s dur={dur:.2f}s", flush=True)
+        return out_mp4, ",".join(claimed_keys) if claimed_keys else None
+
+    print(f"[GIPHY RENDER FAIL] beat={idx} ent={resolved_ent!r} shots={len(picked)}", flush=True)
     return None, None
 
 
 def test_auto_clips_live():
-    """Fast 3-second diagnostic for /admin/test-clips (0 FLUX Neurons, verifies GIPHY + Apple TV previews)."""
-    res = {"giphy_key_set": bool(GIPHY_API_KEY), "giphy_samples": {}, "apple_tv_ok": False}
-    if GIPHY_API_KEY:
-        for q in ("Deadpool Wolverine", "Harry Potter Hogwarts", "Dune Sandworm"):
-            try:
-                r = requests.get(
-                    "https://api.giphy.com/v1/gifs/search",
-                    params={"api_key": GIPHY_API_KEY, "q": q, "limit": 8, "rating": "pg-13", "lang": "en"},
-                    timeout=8,
-                )
-                if r.status_code == 200:
-                    items = r.json().get("data") or []
-                    mp4s = [it for it in items if not it.get("is_sticker") and ((it.get("images") or {}).get("original_mp4") or {}).get("mp4")]
-                    verified = [it.get("username") for it in mp4s if (it.get("user") or {}).get("is_verified")]
-                    res["giphy_samples"][q] = {"mp4_count": len(mp4s), "verified_channels": verified[:4]}
-                else:
-                    res["giphy_samples"][q] = {"error": f"HTTP {r.status_code}"}
-            except Exception as e:
-                res["giphy_samples"][q] = {"error": str(e)}
-
-    tmp_state = {"budget_lock": threading.Lock(), "apple_cache": {}}
-    apple_u = _fetch_apple_preview_url("House of the Dragon", tmp_state)
-    res["apple_tv_ok"] = bool(apple_u)
-    res["ok"] = bool(apple_u) or any((v.get("mp4_count") or 0) > 0 for v in res["giphy_samples"].values())
+    """Live 5-second diagnostic for /admin/test-clips: renders a real 5s non-looping montage on Cloud Run (0 FLUX Neurons)."""
+    import tempfile, shutil
+    res = {"giphy_key_set": bool(GIPHY_API_KEY), "apple_tv_ok": False, "montage_ok": False}
+    tmp_dir = tempfile.mkdtemp(prefix="clip_test_")
+    try:
+        state = {
+            "budget_lock": threading.Lock(),
+            "apple_cache": {},
+            "vision_blocked": True,
+            "giphy_blocked": False,
+            "auto_clips_left": 5,
+            "session_giphy_used": set(),
+        }
+        res["apple_tv_ok"] = bool(_fetch_apple_preview_url("House of the Dragon", state))
+        out_mp4 = os.path.join(tmp_dir, "test_montage.mp4")
+        mp4_p, keys = _extract_giphy_studio_clip(
+            "Deadpool & Wolverine", "Deadpool Wolverine fight scene",
+            "Logan proved his sacrifice stabilized the timeline.", 5.0,
+            out_mp4, tmp_dir, 0, lambda k, dry_run=False: True, state
+        )
+        if mp4_p and os.path.exists(mp4_p):
+            res["montage_ok"] = True
+            res["montage_dur_sec"] = round(_probe_video_duration(mp4_p), 2)
+            res["montage_bytes"] = os.path.getsize(mp4_p)
+            res["montage_clips"] = (keys or "").split(",") if keys else []
+        res["ok"] = res["montage_ok"]
+    except Exception as e:
+        res["error"] = str(e)
+        res["ok"] = False
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
     return res
 
 
