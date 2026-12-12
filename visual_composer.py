@@ -1203,23 +1203,19 @@ def _vision_verify_ai_image(img_path, expected_subject, narration, state):
     try:
         with open(img_path, "rb") as f:
             b64 = base64.b64encode(f.read()).decode("ascii")
+        prompt_text = (
+            "You are auditing an AI-generated movie theory frame.\n"
+            f"Narration: '{narration}'\n"
+            f"Intended subject: '{expected_subject}'\n"
+            "Check strictly: (1) Does it clearly depict the intended movie object/creature/location? "
+            "(2) If it depicts a famous monster (Godzilla, SpaceGodzilla, Kong, Sandworm, Dragon), does it match the iconic movie anatomy "
+            "(e.g. reptilian dinosaur Godzilla with crocodilian snout and dorsal fins — NOT a humanoid demon with bull horns or human abs)? "
+            "(3) No broken text, no ugly deformed faces, no vague unrecognizable blobs.\n"
+            'Return STRICT JSON: {"score": 1-10, "fix_hint": "concise 10-18 word visual correction if score < 7 else empty"}.'
+        )
         parts = [
             {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
-            {
-                "text": (
-                    f"You are auditing an AI-generated movie theory frame.
-"
-                    f"Narration: '{narration}'
-Intended subject: '{expected_subject}'
-"
-                    f"Check strictly: (1) Does it clearly depict the intended movie object/creature/location? "
-                    f"(2) If it depicts a famous monster (Godzilla, SpaceGodzilla, Kong, Sandworm, Dragon), does it match the iconic movie anatomy "
-                    f"(e.g. reptilian dinosaur Godzilla with crocodilian snout and dorsal fins — NOT a humanoid demon with bull horns or human abs)? "
-                    f"(3) No broken text, no ugly deformed faces, no vague unrecognizable blobs.
-"
-                    f"Return STRICT JSON: {{"score": 1-10, "fix_hint": "concise 10-18 word visual correction if score < 7 else empty"}}."
-                )
-            },
+            {"text": prompt_text},
         ]
         data = _gemini_vision_rest(parts, state)
         if not isinstance(data, dict):
