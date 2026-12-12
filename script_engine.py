@@ -119,6 +119,9 @@ def _score_script_candidate(script):
     last_line = (beats[-1].get("narration") or "").lower()
     if any(k in last_line for k in ("like", "subscribe", "comment", "guess")):
         score += 30
+    first_line = (beats[0].get("narration") or "").strip().lower()
+    if any(first_line.startswith(p) for p in ("everyone missed", "most fans missed")):
+        score -= 40
     return score
 
 
@@ -176,7 +179,7 @@ def _call_groq_70b_json(prompt, temperature=0.70):
                 "model": g_model,
                 "response_format": {"type": "json_object"},
                 "messages": [
-                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. HIGH-RETENTION VISUAL, SYNC & HOOK RULES (v18.1): 1) Write STRICTLY 9 or 10 beats totaling 100-112 words (42-46 seconds runtime). ONE single visual idea/subject per beat so the image switches at the EXACT moment the voice moves to the next point (never pack two different characters or scenes into one beat). 2) NEVER start Beat 0 with 'Everyone missed' — open with a sharp curiosity-gap question under 13 words. Never write 'Doctor Doomsday' (always 'Doctor Doom' or 'Avengers: Doomsday'). 3) Blend real movie/series scenes and AI frames: set visual_mode='ai_scene' on 5 key beats (Beat 0 Hook, unreleased/theory moments, climax) and 'real_scene' on 4-5 established movie/series beats. 4) Write a rich 25-40 word film-director image_prompt on EVERY beat (both ai_scene and real_scene) specifying: [camera framing] + [exact character name, hair, expression, exact movie costume & colors] + [specific action/prop] + [movie location] + [lighting]. NEVER name unrelated characters in a beat's image_prompt. 5) On real_scene beats, set expected_subject to the exact concrete character/scene spoken in that beat (no posters or generic titles). Return ONLY valid JSON."},
+                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. HIGH-RETENTION VISUAL, SYNC & HOOK RULES (v18.4): 1) Write 9 beats (8-10 max) totaling 96-112 words (42-46 seconds runtime). ONE single visual idea per beat so the image flips the exact instant the narrator moves to the next point. 2) NEVER start Beat 0 with 'Everyone missed' — open with a sharp curiosity-gap question under 13 words. Never write 'Doctor Doomsday' (always 'Doctor Doom' or 'Avengers: Doomsday'). 3) Blend authentic movie/series scenes ('real_scene' on 3-4 beats of released movies/shows) with cinematic AI frames ('ai_scene' on 5-6 beats including Beat 0 Hook, unreleased theories, and climax). 4) On EVERY beat, write a vivid 25-40 word film-director 'ai_scene_prompt' using tight cinematic close-up, macro detail, or dramatic over-the-shoulder framing (like an extreme close-up of liquid black symbiote tendrils gripping woven red Spider-Man fabric with shallow f/1.4 bokeh)—specify exact character, tactile texture, prop/action, lighting, and location matching that beat's exact spoken words. NEVER use generic soldiers or stiff full-body standing poses. Avoid graphic violence words (use 'arcane clash', 'glowing crystal blade', 'fracturing reality'). 5) On real_scene beats, set 'expected_subject' to the exact concrete character/scene spoken in that beat. Return ONLY valid JSON."},
                     {"role": "user", "content": prompt},
                 ],
                 "temperature": temperature,

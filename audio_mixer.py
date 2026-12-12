@@ -46,7 +46,7 @@ _BGM_REJECT_RE = re.compile(
 def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
     """Fetch official movie/series instrumental soundtrack preview via Apple iTunes Search API (0 keys, never expires)."""
     print(f"[BGM MODE] music_mode={music_mode!r} query={base_query!r}", flush=True)
-    if (music_mode or "").upper() != "ICONIC_OST":
+    if (music_mode or "").upper() in ("CC_ONLY", "SYNTH_ONLY", "NONE", "OFF"):
         return False
     q_base = re.sub(r"[^A-Za-z0-9\s:&'-]+", " ", (base_query or "").strip()).strip()
     if not q_base:
@@ -179,7 +179,7 @@ def _fetch_bgm_internet_archive(theme, out_wav, work_dir):
         r = requests.get(
             "https://archive.org/advancedsearch.php",
             params={"q": f'mediatype:audio AND ({kw}) AND licenseurl:*creativecommons*', "fl[]": "identifier", "rows": 5, "output": "json"},
-            headers=HTTP_HEADERS, timeout=6,
+            headers=HTTP_HEADERS, timeout=10,
         )
         docs = r.json().get("response", {}).get("docs", []) if r.status_code == 200 else []
         random.shuffle(docs)

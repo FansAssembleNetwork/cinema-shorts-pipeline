@@ -47,6 +47,8 @@ def run_pipeline():
     is_preview = mode in ("preview", "unlisted", "test")
     skip_log = request.args.get("nolog", "").strip().lower() in ("1", "true", "yes")
     explicit_slot = request.args.get("slot", "").strip().upper()
+    if explicit_slot in ("113", "NON_MARVEL", "NONMARVEL"):
+        explicit_slot = "A113"
 
     try:
         print(f"[STAGE 1] Reading Sheets (mode={mode}, slot={explicit_slot or 'auto'})", flush=True)
@@ -152,7 +154,7 @@ def health():
     return jsonify({
         "status": "ok",
         "version": "v17.3",
-        "giphy_api": "disabled_v18", "ai_flux": "flux2_klein_plus_schnell8_v18_1", "bgm_engine": "itunes_ost_plus_cc",
+        "giphy_api": "disabled_v18", "ai_flux": "flux2_klein_safe_plus_schnell8_v18_4", "bgm_engine": "itunes_ost_plus_cc",
         "apple_previews": "enabled",
         "gcs_vault_bucket": GCS_CLIP_BUCKET or "unset",
         "gcs_vault_clips": len(vault.get("blobs") or []),
