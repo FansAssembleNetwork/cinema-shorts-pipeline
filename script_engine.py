@@ -65,8 +65,8 @@ def _validate_script_quality(script):
     full_text = " ".join(narration_lines).lower()
     total_words = sum(len(ln.split()) for ln in narration_lines)
 
-    if total_words < 112 or total_words > 156:
-        return False, f"Word count {total_words} out of range (need 125-146 words for a ~55s Short)"
+    if total_words < 108 or total_words > 146:
+        return False, f"Word count {total_words} out of range (need 118-138 words for a crisp 52-58s Short under 1 min)"
 
     short_beats = sum(1 for ln in narration_lines if len(ln.split()) < 7)
     if short_beats > 2:
@@ -97,6 +97,15 @@ def _validate_script_quality(script):
     return True, "ok"
 
 
+_PR_FLUFF_PHRASES = (
+    "showrunners have promised", "showrunners promised", "expanded runtime",
+    "minor book mentions", "television formula", "complete reinvention",
+    "publishing lore", "ultimate crossover", "changes every rule established",
+    "get ready for the ultimate", "upcoming television adaptation",
+    "fans speculate the first season will dedicate",
+)
+
+
 def _score_script_candidate(script):
     if not isinstance(script, dict):
         return -1
@@ -104,25 +113,40 @@ def _score_script_candidate(script):
     n = len(beats)
     if n == 0:
         return -1
-    words = sum(len((b.get("narration") or "").split()) for b in beats)
+    narrs = [(b.get("narration") or "").strip() for b in beats]
+    full_low = " ".join(narrs).lower()
+    words = sum(len(x.split()) for x in narrs)
     score = 0
-    if 11 <= n <= 12:
+    if 10 <= n <= 12:
         score += 110
-    elif 10 <= n <= 13:
-        score += 95
+    elif 9 <= n <= 13:
+        score += 90
     else:
         score += n * 5
-    if 124 <= words <= 146:
-        score += 55
-    elif 112 <= words <= 156:
+    if 118 <= words <= 138:
+        score += 60
+    elif 108 <= words <= 146:
         score += 35
-    last_line = (beats[-1].get("narration") or "").lower()
-    if any(k in last_line for k in ("like", "subscribe", "comment", "guess")):
+
+    # Reward sharp curiosity hook & penalize recycled openers
+    first_low = narrs[0].lower()
+    if "?" in narrs[0]:
+        score += 20
+    if any(first_low.startswith(p) for p in ("everyone missed", "most fans missed", "did you notice that everyone")):
+        score -= 55
+
+    # Heavily penalize vague studio/PR filler so real lore theories always win
+    fluff_hits = sum(1 for p in _PR_FLUFF_PHRASES if p in full_low)
+    score -= fluff_hits * 35
+
+    # Reward real fan-debate question near the end + CTA
+    tail_low = " ".join(narrs[-2:]).lower()
+    if "?" in " ".join(narrs[-2:]):
+        score += 20
+    if any(k in narrs[-1].lower() for k in ("like", "subscribe", "comment", "guess", "verdict")):
         score += 30
-    first_line = (beats[0].get("narration") or "").strip().lower()
-    if any(first_line.startswith(p) for p in ("everyone missed", "most fans missed")):
-        score -= 40
     return score
+
 
 
 def _sanitize_script_text(script):
@@ -179,7 +203,7 @@ def _call_groq_70b_json(prompt, temperature=0.70):
                 "model": g_model,
                 "response_format": {"type": "json_object"},
                 "messages": [
-                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. HIGH-RETENTION VISUAL, SYNC & HOOK RULES (v18.6): 1) Write STRICTLY 11 or 12 beats totaling 128-144 words (52-58 seconds runtime, just under 1 minute). ONE single concrete visual point per beat so the image flips the exact moment narration moves to the next point. 2) NEVER start Beat 0 with 'Everyone missed' — open with a sharp curiosity-gap hook naming the recognizable movie/character in the first 5 words so any viewer scrolling Shorts immediately knows the movie. Never write 'Doctor Doomsday' (always 'Doctor Doom' or 'Avengers: Doomsday'). 3) STRICT ZERO AI HUMANS RULE: Set visual_mode='real_scene' on Beat 0 (MUST show the iconic main movie characters/cast!) AND on EVERY beat involving unmasked human actors/characters (name the actual lead characters in 'expected_subject', e.g., 'Dwayne Johnson, Kevin Hart, Jack Black and Karen Gillan in Jumanji'). 4) Use visual_mode='ai_scene' ONLY on 3 to 4 beats depicting NON-HUMAN subjects: iconic movie props (vintage game console, glowing map, symbiote glass vial), dimensional portals/rifts, fully masked helmets (Spider-Man mask, Doctor Doom steel mask), giant monsters (Godzilla, Kong, Sandworm), or moody empty movie environments. 5) On EVERY ai_scene beat, write a vivid 25-40 word macro-cinematic 'ai_scene_prompt' describing a CLEAR, unmistakable physical subject (e.g. for SpaceGodzilla describe a gigantic reptilian Godzilla-like dinosaur kaiju with a crocodilian snout and massive translucent crystals erupting from its shoulders — NEVER vague abstract concepts like 'infection signature' or generic 'cosmic villain'), with tight close-up framing, f/1.4 shallow bokeh, tactile textures, dramatic rim light, and ZERO unmasked human faces. Return ONLY valid JSON."},
+                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. HIGH-RETENTION FAN-THEORY, SYNC & VISUAL RULES (v18.7 — ALL CINEMATIC UNIVERSES): 1) Write 10-12 beats totaling 118-136 words (52-58 seconds runtime, strictly under 60s). ONE concrete visual point per beat so the image switches at the exact moment narration moves to the next point. 2) UNIVERSAL 4-ACT FAN STORY STRUCTURE (Marvel, Harry Potter, MonsterVerse, Dune, Star Wars, DC, GOT, Jumanji, Stranger Things, etc.): - Beat 0 (0-4s Visual-Aligned Hook): Open with a sharp curiosity question or bold lore contradiction naming the iconic hero/villain/monster in the first 6 words so the opening real movie frame matches the spoken words 100% AND hooks fans scrolling Shorts. NEVER start with 'Everyone missed' or 'Most fans missed'. Never write 'Doctor Doomsday'. - Beats 1-4 (Real Canon Proof): Cite 2-3 REAL, specific in-universe details fans recognize (named artifacts, scenes, spells, post-credit moments, comic/book lore, character quotes). - Beats 5-8 (Mind-Blowing Twist & Stakes): Deliver ONE concrete, surprising theory connecting those canon clues to the upcoming movie/series. STRICTLY FORBIDDEN: generic PR/marketing filler ('showrunners promised', 'expanded runtime', 'minor book mentions', 'complete reinvention', 'television formula', 'ultimate crossover'). Tell an actual in-universe story! - Beats 9-11 (2-Sided Fan Debate + CTA): Pose a sharp two-sided lore question fans will want to argue over in the comments (e.g. 'Is X actually saving Y or secretly trapping them?'), then close with a punchy Like/Comment/Subscribe CTA. 3) ZERO AI HUMANS RULE: Set visual_mode='real_scene' on Beat 0 (MUST match Beat 0's named recognizable character/cast!) AND on EVERY beat showing unmasked human characters. 4) Use visual_mode='ai_scene' ONLY on 3-4 beats depicting unmistakable NON-HUMAN subjects: iconic movie props/artifacts, dimensional portals, giant monsters (Godzilla, SpaceGodzilla, Kong, Sandworm, Dragon), fully masked icons (Doctor Doom steel mask, Spider-Man mask, Batman cowl), or atmospheric empty movie locations. 5) On EVERY ai_scene beat, write a vivid 25-40 word macro-cinematic 'ai_scene_prompt' with tight close-up framing, f/1.4 bokeh, tactile textures, and ZERO random people or masked figures. Return ONLY valid JSON."},
                     {"role": "user", "content": prompt},
                 ],
                 "temperature": temperature,

@@ -112,8 +112,38 @@ def _gemini_vision_rest(parts, state):
     return None
 
 
-def _frame_image_9x16(img_bytes, out_jpg, *args, **kwargs):
-    """Full-bleed 9:16 theatrical center-crop (upper-center bias keeps faces framed, ZERO blur letterbox bars)."""
+def _estimate_focus_x_pillow(im):
+    """Pure-Pillow horizontal saliency fallback: picks the sharpest upper-frame column so faces stay centered."""
+    from PIL import ImageFilter
+    try:
+        w, h = im.size
+        if w <= h * 1.1:
+            return 0.5
+        small = im.resize((240, max(90, int(240 * h / w))), Image.Resampling.BILINEAR)
+        # Focus on upper 68% where faces/heads appear in theatrical shots
+        upper = small.crop((0, int(small.height * 0.06), small.width, int(small.height * 0.72)))
+        edges = upper.convert("L").filter(ImageFilter.FIND_EDGES)
+        ew, eh = edges.size
+        win_w = max(24, int(ew * 0.34))
+        best_fx, best_score = 0.5, -1.0
+        for fx in (0.28, 0.39, 0.50, 0.61, 0.72):
+            cx = int(ew * fx)
+            x0 = max(0, min(ew - win_w, cx - win_w // 2))
+            patch = edges.crop((x0, 0, x0 + win_w, eh))
+            px = list(patch.getdata())
+            # Slight natural center preference (0.94..1.0) to avoid latching onto edge signage
+            center_bias = 1.0 - abs(fx - 0.5) * 0.22
+            sc = (sum(px) / max(1, len(px))) * center_bias
+            if sc > best_score:
+                best_score = sc
+                best_fx = fx
+        return best_fx
+    except Exception:
+        return 0.5
+
+
+def _frame_image_9x16(img_bytes, out_jpg, focus_x=None, focus_y=0.34, *args, **kwargs):
+    """Full-bleed 9:16 smart crop centered on Vision's (focus_x, focus_y) face/subject coordinates (never slices faces)."""
     from io import BytesIO
     from PIL import Image, ImageEnhance, ImageOps
 
@@ -121,7 +151,9 @@ def _frame_image_9x16(img_bytes, out_jpg, *args, **kwargs):
         im = Image.open(BytesIO(img_bytes)).convert("RGB")
         if im.width < 640 or im.height < 360:
             return False
-        framed = ImageOps.fit(im, (VIDEO_W, VIDEO_H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.36))
+        fx = _estimate_focus_x_pillow(im) if focus_x is None else max(0.14, min(0.86, float(focus_x)))
+        fy = max(0.18, min(0.55, float(focus_y if focus_y is not None else 0.34)))
+        framed = ImageOps.fit(im, (VIDEO_W, VIDEO_H), method=Image.Resampling.LANCZOS, centering=(fx, fy))
         framed = ImageEnhance.Sharpness(framed).enhance(1.12)
         framed = ImageEnhance.Contrast(framed).enhance(1.06)
         framed = ImageEnhance.Color(framed).enhance(1.05)
@@ -130,6 +162,7 @@ def _frame_image_9x16(img_bytes, out_jpg, *args, **kwargs):
     except Exception as e:
         print(f"[FRAME 9x16 ERR] {e}", flush=True)
         return False
+
 
 def _build_clean_ai_prompt(prompt_text, beat_idx=0):
     """Build a raw, live-action 35mm movie-frame prompt that avoids artificial CGI sheen."""
@@ -346,8 +379,14 @@ def _sanitize_flux_prompt(text):
     return re.sub(r"\s+", " ", s).strip()
 
 
+_MASKED_ICON_RE = re.compile(
+    r"\b(doctor doom|victor von doom|dr\.?\s*doom|spider-?man|deadpool|batman|darth vader|mandalorian|iron man|kylo ren|stormtrooper)\b",
+    flags=re.IGNORECASE,
+)
+
+
 def _enhance_cinematic_ai_prompt(prompt_text, state=None):
-    """Build macro-cinematic, film-accurate 9:16 prompt matching tight close-up theatrical framing (zero costume bleed)."""
+    """Build macro-cinematic, film-accurate 9:16 prompt with zero costume bleed and zero creepy random masked figures."""
     base = _sanitize_flux_prompt(prompt_text)
     beat_low = base.lower()
     world_low = f"{beat_low} {(state or {}).get('fallback_entity', '')}".lower()
@@ -370,15 +409,23 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
             world_spec = spec
             break
 
+    is_named_masked_icon = bool(_MASKED_ICON_RE.search(beat_low))
+    if is_named_masked_icon:
+        subject_guard = "NO generic unmasked faces, NO random extra people, focus strictly on the iconic movie helmet/mask and tactile suit details."
+    else:
+        subject_guard = "ZERO people, ZERO human figures, ZERO silhouettes, ZERO masked figures, ZERO horns — depict ONLY the iconic object, creature, architecture, or atmospheric movie environment."
+
     parts = [f"Ultra-detailed live-action theatrical film frame: {base}."]
     if char_hits:
         parts.append("Screen-accurate visual details: " + "; ".join(char_hits) + ".")
     parts.append(f"Camera & lighting: {world_spec}.")
     parts.append(
-        "Dynamic tight close-up or dramatic angled vertical 9:16 composition filling the entire frame (NOT a stiff centered standing portrait). "
-        "Photorealistic live-action film grain. STRICTLY NO text, NO words, NO logos, NO watermarks, NO comic style, NO poster collage, NO split screen, NO generic unmasked human faces, focus on iconic props, masks, creatures, or dramatic environments."
+        "Dynamic tight close-up or dramatic angled vertical 9:16 composition filling the entire frame. "
+        "Photorealistic live-action film grain. STRICTLY NO text, NO words, NO logos, NO watermarks, NO comic style, NO poster collage, NO split screen. "
+        + subject_guard
     )
     return " ".join(parts)[:1850]
+
 
 
 def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None):
@@ -696,7 +743,8 @@ def _pick_clean_yt_candidate(lines):
     return best_id
 
 
-def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=8):
+def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=7, focus_out=None):
+    """Score full widescreen stills for narration accuracy & sharpness, and return main subject (focus_x, focus_y) so 9:16 crop never cuts faces."""
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state["vision_blocked"]:
         return None
@@ -706,16 +754,18 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
             b64 = base64.b64encode(f.read()).decode("ascii")
         parts.append({"text": f"Image {idx}:"})
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64}})
-    parts.append({
-        "text": (
-            f"Narration: '{narration}'\nExpected movie/TV scene: '{expected_subject}'\n"
-            f"Pick the ONE image index that is a CLEAN, unedited movie/TV scene frame matching the narration. "
-            f"STRICTLY REJECT (give score <= 2): any YouTube host or commentator speaking to camera in a room/in front of shelves, "
-            f"split-screen or side-by-side comparison frames, large channel watermarks or burned-in subtitles, "
-            f"promotional cast posters, floating-head collages, movie/trailer title cards, YouTube thumbnail text overlays, burned-in captions or studio logos, cartoon stickers, blank/black frames, or ANY image showing a different character or unrelated scene than the narration. Score 6-10 if the image is a genuine live-action movie/series scene showing the recognizable franchise cast, character, or setting that fits the narration (NO posters, NO floating-head collages, NO title text/logos, NO unrelated movies). "
-            f"Return STRICT JSON: {{\"best_index\": 0, \"score\": 1-10}}."
-        )
-    })
+    prompt_text = (
+        f"Narration: '{narration}'\n"
+        f"Expected movie/TV scene: '{expected_subject}'\n"
+        "Pick the single best high-quality live-action movie/series frame that directly matches this narration.\n"
+        "STRICT REJECT (score <= 4): promotional cast posters, floating-head collages, movie/trailer title cards, overlaid text or logos, "
+        "blurry out-of-focus background crowds/extras, dark unrecognizable frames, or unrelated movies/characters.\n"
+        "Score 7-10 ONLY if the frame is sharp, instantly recognizable from the franchise, and genuinely fits the spoken beat.\n"
+        "Also measure the horizontal and vertical center of the MAIN character's face or primary focal subject in that winning image "
+        "so a vertical 9:16 crop frames them cleanly without slicing off their face: focus_x (0.15=left, 0.50=center, 0.85=right), focus_y (0.22=upper, 0.38=mid).\n"
+        'Return STRICT JSON: {"best_index": 0, "score": 1-10, "focus_x": 0.5, "focus_y": 0.34}.'
+    )
+    parts.append({"text": prompt_text})
     data = _gemini_vision_rest(parts, state)
     if not isinstance(data, dict):
         return None
@@ -725,8 +775,17 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
     except (TypeError, ValueError, KeyError):
         return None
     if sc >= min_score and any(idx == bi for idx, _ in valid):
+        if isinstance(focus_out, dict):
+            try:
+                fx = float(data.get("focus_x", 0.5))
+                fy = float(data.get("focus_y", 0.34))
+                focus_out["x"] = max(0.14, min(0.86, fx))
+                focus_out["y"] = max(0.18, min(0.55, fy))
+            except (TypeError, ValueError):
+                pass
         return bi
     return None
+
 
 
 _GIPHY_STUDIO_ACCOUNTS = {
@@ -1197,7 +1256,7 @@ def _is_visual_dup_locked(img_path, state, max_dist=10):
 
 
 def _vision_verify_ai_image(img_path, expected_subject, narration, state):
-    """Verify FLUX.2 AI image matches iconic movie/creature anatomy (catches horned-demon Godzilla misfires)."""
+    """Verify FLUX.2 AI image matches iconic movie/creature design and catches horned/masked figure glitches."""
     if state.get("vision_blocked") or not img_path or not os.path.exists(img_path):
         return True, ""
     try:
@@ -1207,10 +1266,12 @@ def _vision_verify_ai_image(img_path, expected_subject, narration, state):
             "You are auditing an AI-generated movie theory frame.\n"
             f"Narration: '{narration}'\n"
             f"Intended subject: '{expected_subject}'\n"
-            "Check strictly: (1) Does it clearly depict the intended movie object/creature/location? "
-            "(2) If it depicts a famous monster (Godzilla, SpaceGodzilla, Kong, Sandworm, Dragon), does it match the iconic movie anatomy "
-            "(e.g. reptilian dinosaur Godzilla with crocodilian snout and dorsal fins — NOT a humanoid demon with bull horns or human abs)? "
-            "(3) No broken text, no ugly deformed faces, no vague unrecognizable blobs.\n"
+            "Check strictly:\n"
+            "1) Does it clearly depict the intended movie object, creature, or setting?\n"
+            "2) If it depicts a famous monster (Godzilla, SpaceGodzilla, Kong, Sandworm, Dragon), does it match authentic movie anatomy "
+            "(e.g. reptilian dinosaur Godzilla with crocodilian snout and dorsal fins — NOT a humanoid demon with bull horns)?\n"
+            "3) STRICT REJECT (score <= 4): creepy random masked or horned human figures that don't belong in the franchise (e.g. masked figures in Harry Potter/Jumanji), "
+            "deformed faces, broken text, or off-topic visuals.\n"
             'Return STRICT JSON: {"score": 1-10, "fix_hint": "concise 10-18 word visual correction if score < 7 else empty"}.'
         )
         parts = [
@@ -1228,6 +1289,22 @@ def _vision_verify_ai_image(img_path, expected_subject, narration, state):
         return True, ""
     except Exception:
         return True, ""
+
+
+
+def _make_widescreen_preview(raw_bytes, out_path):
+    """Save compact uncropped widescreen preview so Vision sees full 16:9 composition and locates faces accurately."""
+    from io import BytesIO
+    from PIL import Image
+    try:
+        im = Image.open(BytesIO(raw_bytes)).convert("RGB")
+        if im.width < 640 or im.height < 360:
+            return False
+        im.thumbnail((720, 720), Image.Resampling.LANCZOS)
+        im.save(out_path, "JPEG", quality=85)
+        return os.path.exists(out_path) and os.path.getsize(out_path) > 8000
+    except Exception:
+        return False
 
 
 def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state):
@@ -1261,7 +1338,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                     pool.append((ent_name, u))
         return pool
 
-    def _try_claim_image(chosen_cp, chosen_key, max_dist=10):
+    def _try_claim_image(chosen_cp, chosen_key, ws_preview_path=None, max_dist=10):
         with _SESSION_DEDUP_LOCK:
             sess_used = state.setdefault("session_tmdb_used", set())
             if chosen_key and chosen_key in sess_used:
@@ -1270,12 +1347,20 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if is_dup:
                 print(f"[VISUAL DEDUP SKIP] beat={idx} blocked visual duplicate still ({chosen_key})", flush=True)
                 return False
+            ws_h = _compute_dhash(ws_preview_path) if ws_preview_path else None
+            if ws_h is not None:
+                for prev_ws in state.setdefault("session_ws_dhashes", []):
+                    if (ws_h ^ prev_ws).bit_count() <= max_dist:
+                        print(f"[VISUAL DEDUP SKIP] beat={idx} blocked duplicate widescreen still ({chosen_key})", flush=True)
+                        return False
             if chosen_key and not claim_fn(chosen_key, dry_run=False):
                 return False
             if chosen_key:
                 sess_used.add(chosen_key)
             if h is not None:
                 state.setdefault("session_img_dhashes", []).append(h)
+            if ws_h is not None:
+                state.setdefault("session_ws_dhashes", []).append(ws_h)
             os.replace(chosen_cp, out_jpg)
             return True
 
@@ -1289,32 +1374,45 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             try:
                 r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 7))
                 if r.status_code == 200 and len(r.content) > 18000:
-                    cp = os.path.join(work_dir, f"tmdb_cand_{idx:02d}_{offset}_{c_i}.jpg")
-                    if _frame_image_9x16(r.content, cp):
-                        # Filter out visual duplicates BEFORE Vision even scores candidates!
+                    ws_p = os.path.join(work_dir, f"tmdb_ws_{idx:02d}_{offset}_{c_i}.jpg")
+                    if _make_widescreen_preview(r.content, ws_p):
+                        ws_h = _compute_dhash(ws_p)
                         with _SESSION_DEDUP_LOCK:
-                            is_dup, _ = _is_visual_dup_locked(cp, state, max_dist=10)
-                        if is_dup:
+                            is_ws_dup = ws_h is not None and any(
+                                (ws_h ^ ph).bit_count() <= 10 for ph in state.setdefault("session_ws_dhashes", [])
+                            )
+                        if is_ws_dup:
                             continue
-                        cand_items.append((ent_name, _still_media_key(u), cp))
+                        cand_items.append((ent_name, _still_media_key(u), ws_p, r.content))
             except Exception:
                 continue
         if not cand_items:
             return None
+
         best_i = None
+        focus_map = {}
         if not state["vision_blocked"]:
             best_i = _vision_pick_best_image(
-                [cp for _, _, cp in cand_items], expected, narration, state, min_score=min_vis_score
+                [ws_p for _, _, ws_p, _ in cand_items],
+                expected, narration, state,
+                min_score=min_vis_score,
+                focus_out=focus_map,
             )
         if best_i is None and state["vision_blocked"]:
             best_i = 0
         if best_i is not None:
-            chosen_ent, chosen_key, chosen_cp = cand_items[best_i]
-            if _try_claim_image(chosen_cp, chosen_key, max_dist=10):
-                return idx, out_jpg, False, f"real_tmdb_still:{chosen_ent}", chosen_key
+            chosen_ent, chosen_key, chosen_ws, raw_bytes = cand_items[best_i]
+            cropped_p = os.path.join(work_dir, f"tmdb_crop_{idx:02d}_{offset}_{best_i}.jpg")
+            fx = focus_map.get("x")
+            fy = focus_map.get("y", 0.34)
+            if _frame_image_9x16(raw_bytes, cropped_p, focus_x=fx, focus_y=fy):
+                if _try_claim_image(cropped_p, chosen_key, ws_preview_path=chosen_ws, max_dist=10):
+                    if fx is not None:
+                        print(f"[SMART CROP] beat={idx} focus=({fx:.2f},{fy:.2f}) src={chosen_ent}", flush=True)
+                    return idx, out_jpg, False, f"real_tmdb_still:{chosen_ent}", chosen_key
         return None
 
-    # 1. REAL MOVIE/CAST STILLS FIRST for Beat 0 + ALL human-character / real_scene beats
+    # 1. REAL MOVIE/CAST STILLS FIRST for Beat 0 (strict score>=7 for audio fit) + ALL human-character / real_scene beats
     if is_human or vmode == "real_scene":
         if idx < last_idx and state.get("vault_clips_left", 0) > 0 and cand_entities:
             vault_mp4 = os.path.join(work_dir, f"vault_clip_{idx:02d}.mp4")
@@ -1324,46 +1422,49 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if v_path:
                 return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
-        hit = _try_real_stills(min_vis_score=6, batch_size=6, offset=0)
+        first_min = 7 if idx == 0 else 6
+        hit = _try_real_stills(min_vis_score=first_min, batch_size=6, offset=0)
         if hit:
             return hit
 
         if is_human:
-            hit2 = _try_real_stills(min_vis_score=5, batch_size=6, offset=6)
+            hit2 = _try_real_stills(min_vis_score=6 if idx == 0 else 5, batch_size=6, offset=6)
             if hit2:
                 return hit2
 
-            # Pick a clean visually-UNIQUE unused franchise/cast still rather than drawing an AI human
+            # Clean visually-UNIQUE franchise/cast still with smart Pillow focal crop (never slices faces, never draws AI humans)
             unused_any = _gather_unused_stills()
             for u_i, (ent_name, u) in enumerate(unused_any[:10]):
                 if "ytimg.com" in u:
                     continue
                 try:
                     r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 7))
+                    if r.status_code != 200 or len(r.content) <= 20000:
+                        continue
+                    ws_p = os.path.join(work_dir, f"cast_ws_{idx:02d}_{u_i}.jpg")
                     tmp_cp = os.path.join(work_dir, f"cast_cand_{idx:02d}_{u_i}.jpg")
-                    if r.status_code == 200 and len(r.content) > 20000 and _frame_image_9x16(r.content, tmp_cp):
+                    if _make_widescreen_preview(r.content, ws_p) and _frame_image_9x16(r.content, tmp_cp):
                         mkey = _still_media_key(u)
-                        if _try_claim_image(tmp_cp, mkey, max_dist=10):
+                        if _try_claim_image(tmp_cp, mkey, ws_preview_path=ws_p, max_dist=10):
                             return idx, out_jpg, False, f"real_tmdb_cast:{ent_name}", mkey
                 except Exception:
                     continue
 
-    # 2. MACRO-CINEMATIC FLUX.2 AI (non-human props, portals, masks, monsters, environments) + Vision Anatomy Self-Check
+    # 2. MACRO-CINEMATIC FLUX.2 AI (non-human props, portals, masks, monsters, environments) + Vision Self-Check
     safe_ai_prompt = ai_prompt
     if is_human:
         safe_ai_prompt = (
-            f"Macro cinematic close-up of the iconic movie prop, magical artifact, or atmospheric setting from: "
-            f"{expected}. STRICTLY NO people, NO unmasked human faces, purely environment and iconic movie details."
+            f"Macro cinematic close-up of the iconic movie prop, artifact, or atmospheric location from: "
+            f"{expected}. Pure environment and object detail, ZERO people, ZERO silhouettes, ZERO masks."
         )
 
     ai_tmp = os.path.join(work_dir, f"ai_cand_{idx:02d}.jpg")
     ai_tag = _generate_ai_scene(safe_ai_prompt, ai_tmp, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
     if ai_tag and os.path.exists(ai_tmp):
-        # Vision self-check on key creature/movie AI frames (1x automatic anatomy correction retry if score < 7)
         ok_vis, fix_hint = _vision_verify_ai_image(ai_tmp, expected, narration, state)
         if not ok_vis and not state.get("cf_quota_hit"):
             retry_tmp = os.path.join(work_dir, f"ai_retry_{idx:02d}.jpg")
-            retry_prompt = f"{safe_ai_prompt}. CRITICAL ACCURACY FIX: {fix_hint or 'Strictly match authentic movie anatomy and visual design; zero humanoid demons, zero bull horns, zero deformed shapes.'}"
+            retry_prompt = f"{safe_ai_prompt}. CRITICAL ACCURACY FIX: {fix_hint or 'Strictly match authentic movie design; zero random masked figures, zero bull horns, zero people.'}"
             retry_tag = _generate_ai_scene(retry_prompt, retry_tmp, beat_idx=idx, state=state, is_explicit_ai=True)
             if retry_tag and os.path.exists(retry_tmp):
                 os.replace(retry_tmp, ai_tmp)
@@ -1377,7 +1478,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_nonhuman_fallback"
         return idx, out_jpg, False, tag, None
 
-    # 3. Last-resort strictly UNIQUE real TMDB still (ZERO repeats allowed in the same Short!)
+    # 3. Last-resort strictly UNIQUE real TMDB still (ZERO repeats allowed in the same Short)
     for ent_name in cand_entities:
         for u_i, u in enumerate((entity_cache.get(ent_name) or {}).get("stills", [])):
             if "ytimg.com" in u:
@@ -1388,17 +1489,20 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                     continue
             try:
                 r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
+                if r.status_code != 200 or len(r.content) <= 15000:
+                    continue
+                ws_p = os.path.join(work_dir, f"last_ws_{idx:02d}_{u_i}.jpg")
                 tmp_cp = os.path.join(work_dir, f"last_cand_{idx:02d}_{u_i}.jpg")
-                if r.status_code == 200 and len(r.content) > 15000 and _frame_image_9x16(r.content, tmp_cp):
-                    if _try_claim_image(tmp_cp, ukey, max_dist=10):
+                if _make_widescreen_preview(r.content, ws_p) and _frame_image_9x16(r.content, tmp_cp):
+                    if _try_claim_image(tmp_cp, ukey, ws_preview_path=ws_p, max_dist=10):
                         return idx, out_jpg, False, f"real_tmdb_unique:{ent_name}", ukey
             except Exception:
                 continue
 
-    # Emergency dark cinematic matte (never repeats a previously shown image)
     from PIL import Image
     Image.new("RGB", (VIDEO_W, VIDEO_H), (12, 14, 22)).save(out_jpg, "JPEG", quality=90)
     return idx, out_jpg, False, "fallback_matte", None
+
 
 
 
