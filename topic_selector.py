@@ -236,6 +236,60 @@ def _get_cell(row, col_map, *names):
     return ""
 
 
+
+def _prioritize_calendar_by_hype(cal_rows):
+    """Filter out RELEASED (Archive) rows and float NOW HYPE / JUST RELEASED rows to the top using Sheet Col I."""
+    if not cal_rows:
+        return cal_rows
+    header_idx = -1
+    for i, row in enumerate(cal_rows[:12]):
+        joined = " ".join(str(c).lower() for c in row)
+        if "upcoming title" in joined or "auto hype meter" in joined:
+            header_idx = i
+            break
+    if header_idx < 0:
+        return cal_rows
+
+    preamble = cal_rows[:header_idx + 1]
+    data_rows = cal_rows[header_idx + 1:]
+    ranked = []
+    now_hype_titles = []
+
+    for orig_pos, raw_row in enumerate(data_rows):
+        row = list(raw_row)
+        if len(row) < 3 or not str(row[2]).strip():
+            continue
+        title = str(row[2]).strip()
+        hype = str(row[8]).strip() if len(row) > 8 else ""
+        hype_up = hype.upper()
+
+        # Skip archived titles that released >45 days ago
+        if "ARCHIVE" in hype_up:
+            continue
+
+        if "NOW HYPE" in hype_up:
+            prio = 0
+            now_hype_titles.append(title)
+        elif "JUST RELEASED" in hype_up:
+            prio = 1
+            now_hype_titles.append(title)
+        elif "RISING HYPE" in hype_up:
+            prio = 2
+        elif "TBA" in hype_up or not hype_up:
+            prio = 3
+        else:
+            prio = 4  # FUTURE PIPELINE
+
+        # Append active hype badge to Col F (launch window) so script context knows why it is trending
+        if hype and len(row) >= 6 and f"[{hype}]" not in str(row[5]):
+            row[5] = f"[{hype}] {str(row[5]).strip()}"
+        ranked.append((prio, orig_pos, row))
+
+    ranked.sort(key=lambda x: (x[0], x[1]))
+    print(f"[HYPE CALENDAR] active={len(ranked)} top_hype={now_hype_titles[:6]}", flush=True)
+    return preamble + [r for _, _, r in ranked]
+
+
 def load_universe_strategy_tables(sheets_svc):
     val_ranges = []
     for sid in (CONTROL_SHEET_ID, UNIVERSES_SHEET_ID):
@@ -244,7 +298,7 @@ def load_universe_strategy_tables(sheets_svc):
         try:
             resp = sheets_svc.spreadsheets().values().batchGet(
                 spreadsheetId=sid,
-                ranges=["'Active Universes'!A1:K60", "'2026-2031 Hype Calendar'!A1:F80"],
+                ranges=["'Active Universes'!A1:K60", "'2026-2031 Hype Calendar'!A1:I80"],
             ).execute()
             vr = resp.get("valueRanges", [])
             if vr and len(vr[0].get("values", [])) > 1:
@@ -254,7 +308,7 @@ def load_universe_strategy_tables(sheets_svc):
             continue
 
     univ_rows = val_ranges[0].get("values", []) if len(val_ranges) > 0 else []
-    cal_rows = val_ranges[1].get("values", []) if len(val_ranges) > 1 else []
+    cal_rows = _prioritize_calendar_by_hype(val_ranges[1].get("values", []) if len(val_ranges) > 1 else [])
 
     universes, calendar_items = [], []
     u_idx, u_map = _find_header_row(univ_rows)

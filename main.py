@@ -150,7 +150,7 @@ def health():
     return jsonify({
         "status": "ok",
         "version": "v17.3",
-        "giphy_api": "set" if GIPHY_API_KEY else "unset",
+        "giphy_api": "disabled_v18", "ai_flux": "enabled_visual_bible",
         "apple_previews": "enabled",
         "gcs_vault_bucket": GCS_CLIP_BUCKET or "unset",
         "gcs_vault_clips": len(vault.get("blobs") or []),

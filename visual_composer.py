@@ -193,7 +193,78 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
     return False
 
 
+_FRANCHISE_VISUAL_BIBLE = [
+    (
+        ("doctor doom", "doomsday", "latveria", "victor von doom"),
+        "brushed gunmetal Latverian steel mask with riveted edges and shadowed eye slits, heavy dark forest-green hooded wool cloak with ornate silver clasps, faint emerald arcane energy sparks, gothic stone chamber, IMAX 65mm anamorphic cinema still, Russo Brothers dark theatrical color grading",
+    ),
+    (
+        ("venom", "symbiote", "spider-man", "spiderman", "brand new day", "peter parker"),
+        "textured crimson-and-navy woven Spider-Man suit with raised webbing, glossy black liquid alien symbiote tendrils glistening under wet New York neon night rain, shallow depth of field, Sony/Marvel 35mm theatrical cinema still",
+    ),
+    (
+        ("scarlet witch", "wanda", "chaos magic", "wandavision", "multiverse of madness"),
+        "weathered dark crimson Scarlet Witch battle coat and sculpted crown silhouette, glowing ruby-red chaos magic wisps cutting through dark mist, dramatic chiaroscuro rim lighting, 35mm MCU theatrical still",
+    ),
+    (
+        ("deadpool", "wolverine", "anchor being", "paradox", "tva", "loki", "x-men"),
+        "scuffed matte crimson-and-black Deadpool tactical suit or weathered yellow-and-navy Wolverine suit with metallic claws, dusty Void wasteland or retro-futuristic TVA brass corridor lighting, anamorphic lens flare, IMAX 35mm cinema still",
+    ),
+    (
+        ("godzilla", "kong", "supernova", "spacegodzilla", "monsterverse", "hollow earth", "titan"),
+        "colossal weathered dark-scaled Godzilla with glowing bioluminescent dorsal plates and massive battle-scarred Kong with glowing crystalline infection veins, towering against a shattered storm sky with cosmic meteor crystals and Hollow Earth mist, Legendary Pictures IMAX wide-angle scale, moody teal-and-amber atmospheric dust",
+    ),
+    (
+        ("dune", "atreides", "arrakis", "fremen", "sandworm", "water of life", "bene gesserit"),
+        "matte-black weathered Fremen stillsuit with nose-tube catchpocket and dusty desert cloak, piercing glowing sapphire-blue Eyes of Ibad, vast golden Arrakis desert dunes and brutalist monolithic stone architecture, Denis Villeneuve IMAX 65mm film grain, Greig Fraser muted ochre and slate color grading",
+    ),
+    (
+        ("harry potter", "hogwarts", "dumbledore", "voldemort", "ravenclaw", "slytherin", "gryffindor", "marauder", "wizarding"),
+        "weathered dark wool Hogwarts robes over subtle house crest attire, ancient gothic Scottish castle stone corridors illuminated by floating candles and flickering torchlight, misty atmospheric dust motes, Warner Bros 35mm theatrical cinematography",
+    ),
+    (
+        ("star wars", "jedi", "sith", "starfighter", "mandalorian", "grogu", "skywalker"),
+        "lived-in scuffed sci-fi flight gear and weathered metallic starship paneling, glowing plasma lightsaber or hyperdrive blue glow, industrial corridor haze, ILM practical cinema photography, anamorphic 35mm grain",
+    ),
+    (
+        ("batman", "gotham", "joker", "penguin", "dc", "superman", "man of tomorrow"),
+        "rain-drenched Gotham City neo-noir streets, textured dark charcoal tactical armor and weathered cape, amber streetlight reflections on wet asphalt, Greig Fraser dark anamorphic 35mm cinema still",
+    ),
+    (
+        ("house of the dragon", "targaryen", "westeros", "game of thrones", "dunk", "dragon"),
+        "weathered black-and-crimson embossed medieval leather armor, torchlit castle stone hall, ash-filled stormy sky with distant winged dragon silhouette, HBO 35mm prestige television cinematography",
+    ),
+    (
+        ("stranger things", "hawkins", "upside down", "vecna"),
+        "1980s practical film look, dark crimson lightning cracking across Upside Down ash-filled sky, retro suburban night fog, flickering practical light, 35mm Kodak film grain",
+    ),
+]
+
+
+def _enhance_cinematic_ai_prompt(prompt_text, state=None):
+    """Inject 90% film-accurate franchise costume, set, lens, and color-grading specs into FLUX prompts."""
+    base = str(prompt_text or "").strip()
+    ctx = f"{base} {(state or {}).get('fallback_entity', '')}".lower()
+    bible_hits = []
+    for kws, style_spec in _FRANCHISE_VISUAL_BIBLE:
+        if any(k in ctx for k in kws):
+            bible_hits.append(style_spec)
+            if len(bible_hits) >= 2:
+                break
+    style_block = (
+        "; ".join(bible_hits)
+        if bible_hits
+        else "authentic live-action blockbuster costume and set design, moody dramatic key lighting, 35mm anamorphic IMAX cinema still, shallow depth of field"
+    )
+    return (
+        f"{base}. Authentic live-action movie still frame, {style_block}. "
+        f"Vertical 9:16 full-bleed cinematic composition, natural skin texture, realistic film grain, "
+        f"NO text, NO typography, NO movie logos, NO watermarks, NO poster collage, NO floating heads, NO split screen."
+    )
+
+
 def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None, is_explicit_ai=True):
+    prompt_text = _enhance_cinematic_ai_prompt(prompt_text, state=state)
     """Hard 5-image cap per Short: 1 Hook + 3 Body (explicit ai_scene prioritized) + 1 Outro."""
     bucket = None
     if state is not None:
@@ -266,7 +337,9 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                     if b.get("iso_639_1") is None and b.get("file_path") and float(b.get("aspect_ratio") or 1.77) >= 1.70
                 ]
                 # Skip top 6 highest-voted backdrops on movies with deep galleries (usually floating-head posters/key art)
-                if len(clean_bds) > 12:
+                if len(clean_bds) > 16:
+                    clean_bds = clean_bds[8:]
+                elif len(clean_bds) > 12:
                     clean_bds = clean_bds[6:]
                 elif len(clean_bds) > 6:
                     clean_bds = clean_bds[3:]
@@ -617,164 +690,7 @@ def _search_giphy_cached(query, state):
 
 
 def _extract_giphy_studio_clip(resolved_ent, expected_subject, narration, dur, out_mp4, work_dir, idx, claim_fn, state):
-    """Build a non-repeating 2-to-5 shot studio montage for this beat (NEVER loops, never starves on repeated topics)."""
-    if not GIPHY_API_KEY or state.get("giphy_blocked") or state.get("auto_clips_left", 0) <= 0:
-        return None, None
-
-    session_used = state.setdefault("session_giphy_used", set())
-
-    queries = []
-    for raw_q in (
-        _clean_clip_query(resolved_ent, expected_subject),
-        _clean_clip_query(resolved_ent, ""),
-        (_clean_clip_query(resolved_ent, "").split() or [""])[0],
-    ):
-        q = (raw_q or "").strip()
-        if q and len(q) >= 3 and q.lower() not in [x.lower() for x in queries]:
-            queries.append(q)
-
-    ent_toks = _vault_tokens(f"{resolved_ent} {expected_subject}")
-    candidates = []
-    seen_ids = set()
-
-    for q in queries:
-        for item in _search_giphy_cached(q, state):
-            gid = item.get("id")
-            if not gid or gid in seen_ids or item.get("is_sticker"):
-                continue
-            mkey = f"giphy:{gid}"
-            with state["budget_lock"]:
-                if mkey in session_used:
-                    continue
-
-            imgs = item.get("images") or {}
-            mp4_obj = imgs.get("original_mp4") or imgs.get("looping") or imgs.get("downsized_small") or {}
-            mp4_url = (mp4_obj.get("mp4") or "").strip()
-            if not mp4_url:
-                continue
-            try:
-                w = int(mp4_obj.get("width") or (imgs.get("original") or {}).get("width") or 0)
-                h = int(mp4_obj.get("height") or (imgs.get("original") or {}).get("height") or 0)
-            except ValueError:
-                w, h = 0, 0
-            if w < 260 or (h > 0 and w < h * 0.92):
-                continue
-
-            title = (item.get("title") or "").strip()
-            alt_text = (item.get("alt_text") or "").strip()
-            if _GIPHY_MEME_REJECT_RE.search(f"{title} {alt_text}"):
-                continue
-
-            user = item.get("user") or {}
-            uname = (item.get("username") or user.get("username") or "").lower().strip()
-            is_verified = bool(user.get("is_verified"))
-            is_fresh = claim_fn(mkey, dry_run=True)
-
-            score = 0
-            if is_fresh:
-                score += 20
-            if uname in _GIPHY_STUDIO_ACCOUNTS:
-                score += 45
-            elif is_verified:
-                score += 25
-            score += len(_vault_tokens(f"{title} {uname}") & ent_toks) * 8
-            if w >= 480:
-                score += 8
-            if score < 8:
-                continue
-
-            seen_ids.add(gid)
-            candidates.append((score, is_fresh, gid, mkey, mp4_url, is_verified, uname))
-
-    if not candidates:
-        print(f"[GIPHY MISS] beat={idx} ent={resolved_ent!r} queries={queries} candidates=0", flush=True)
-        return None, None
-
-    candidates.sort(key=lambda x: x[0], reverse=True)
-    probed = []
-    for c_i, (score, is_fresh, gid, mkey, mp4_url, is_verified, uname) in enumerate(candidates[:14]):
-        raw_mp4 = os.path.join(work_dir, f"giphy_raw_{idx:02d}_{c_i}.mp4")
-        probe_jpg = os.path.join(work_dir, f"giphy_probe_{idx:02d}_{c_i}.jpg")
-        try:
-            rr = requests.get(mp4_url, headers=HTTP_HEADERS, timeout=(4, 10))
-            if rr.status_code != 200 or len(rr.content) < 15000:
-                continue
-            with open(raw_mp4, "wb") as f:
-                f.write(rr.content)
-            cdur = _probe_video_duration(raw_mp4)
-            if cdur < 0.95:
-                continue
-            mid_t = max(0.15, cdur * 0.45)
-            subprocess.run(
-                ["ffmpeg", "-y", "-ss", f"{mid_t:.2f}", "-i", raw_mp4, "-frames:v", "1", "-q:v", "4", probe_jpg],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8,
-            )
-            if os.path.exists(probe_jpg) and os.path.getsize(probe_jpg) > 4000:
-                probed.append((gid, mkey, raw_mp4, probe_jpg, is_verified, is_fresh, uname, cdur))
-        except Exception:
-            continue
-        if len(probed) >= 8:
-            break
-
-    if not probed:
-        print(f"[GIPHY MISS] beat={idx} ent={resolved_ent!r} candidates={len(candidates)} probed=0", flush=True)
-        return None, None
-
-    # Pick lead clip via Vision (if online) or best verified/longest clip
-    lead_i = None
-    if not state["vision_blocked"]:
-        lead_i = _vision_pick_best_image(
-            [p[3] for p in probed[:4]],
-            f"{expected_subject} (clean live-action footage without meme captions or logos)",
-            narration,
-            state,
-            min_score=5,
-        )
-    if lead_i is None:
-        verified_idxs = [i for i, p in enumerate(probed) if p[4]]
-        pool = verified_idxs if verified_idxs else list(range(len(probed)))
-        lead_i = max(pool, key=lambda i: (probed[i][5], probed[i][7]))
-
-    # Order remaining clips: verified + fresh first, then verified reuse, then remaining
-    others = [p for i, p in enumerate(probed) if i != lead_i]
-    others.sort(key=lambda p: (p[4], p[5], p[7]), reverse=True)
-    ordered = [probed[lead_i]] + others
-
-    picked = []
-    covered = 0.0
-    for gid, mkey, raw_mp4, _, _, is_fresh, _, cdur in ordered:
-        with state["budget_lock"]:
-            if mkey in session_used:
-                continue
-        picked.append((gid, mkey, raw_mp4, cdur))
-        covered += cdur * 1.25
-        if covered >= dur or len(picked) >= 5:
-            break
-
-    if covered < dur * 0.78:
-        print(f"[GIPHY SHORT] beat={idx} ent={resolved_ent!r} probed={len(probed)} picked={len(picked)} covered={covered:.2f}s < dur={dur:.2f}s", flush=True)
-        return None, None
-
-    # Reserve inside this Short so no two beats ever share a clip
-    with state["budget_lock"]:
-        for _, mkey, _, _ in picked:
-            if mkey in session_used:
-                return None, None
-        for _, mkey, _, _ in picked:
-            session_used.add(mkey)
-
-    claimed_keys = []
-    for _, mkey, _, _ in picked:
-        if claim_fn(mkey, dry_run=False):
-            claimed_keys.append(mkey)
-
-    if _render_nonloop_montage(picked, dur, out_mp4):
-        with state["budget_lock"]:
-            state["auto_clips_left"] = max(0, state.get("auto_clips_left", 0) - 1)
-        print(f"[GIPHY OK] beat={idx} ent={resolved_ent!r} shots={len(picked)} covered={covered:.2f}s dur={dur:.2f}s", flush=True)
-        return out_mp4, ",".join(claimed_keys) if claimed_keys else None
-
-    print(f"[GIPHY RENDER FAIL] beat={idx} ent={resolved_ent!r} shots={len(picked)}", flush=True)
+    """Disabled in v18.0: GIF clips hurt retention; use FLUX 9:16 AI + Apple HD Previews + poster-free TMDB stills."""
     return None, None
 
 

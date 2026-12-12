@@ -58,15 +58,15 @@ def _validate_script_quality(script):
     if not isinstance(script, dict):
         return False, "Output is not a JSON object"
     beats = script.get("beats") or []
-    if len(beats) < 10 or len(beats) > 13:
-        return False, f"Got {len(beats)} beats (need 11-12 so video runs 52-60 seconds at normal pace)"
+    if len(beats) < 8 or len(beats) > 10:
+        return False, f"Got {len(beats)} beats (need 8-10 so video runs 42-46 seconds at high-retention pace)"
 
     narration_lines = [(b.get("narration") or "").strip() for b in beats]
     full_text = " ".join(narration_lines).lower()
     total_words = sum(len(ln.split()) for ln in narration_lines)
 
-    if total_words < 112 or total_words > 152:
-        return False, f"Word count {total_words} out of range (need 122-142 words for a normal-paced ~56s Short)"
+    if total_words < 85 or total_words > 118:
+        return False, f"Word count {total_words} out of range (need 92-112 words for a punchy 42-46s Short)"
 
     short_beats = sum(1 for ln in narration_lines if len(ln.split()) < 7)
     if short_beats > 2:
@@ -102,15 +102,15 @@ def _score_script_candidate(script):
         return -1
     words = sum(len((b.get("narration") or "").split()) for b in beats)
     score = 0
-    if 11 <= n <= 12:
+    if 8 <= n <= 10:
         score += 110
-    elif 10 <= n <= 13:
+    elif 7 <= n <= 11:
         score += 95
     else:
         score += n * 5
-    if 120 <= words <= 145:
+    if 92 <= words <= 114:
         score += 55
-    elif 110 <= words <= 155:
+    elif 84 <= words <= 122:
         score += 30
     last_line = (beats[-1].get("narration") or "").lower()
     if any(k in last_line for k in ("like", "subscribe", "comment", "guess")):
@@ -171,7 +171,7 @@ def _call_groq_70b_json(prompt, temperature=0.70):
                 "model": g_model,
                 "response_format": {"type": "json_object"},
                 "messages": [
-                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. Return ONLY valid JSON."},
+                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. HIGH-RETENTION VISUAL & HOOK RULES (v18.0): 1) Beat 0 MUST open with a sharp curiosity-gap question or shocking mystery hook (under 12 words). 2) Set visual_mode='ai_scene' on 4 to 5 key beats (ALWAYS Beat 0 Hook, key climax/unreleased theory beats, and the final beat) and write ultra-specific live-action image_prompt descriptions matching the exact costume, prop, face mood, lighting, and setting of the spoken line. 3) For visual_mode='real_scene' beats, set expected_subject to the exact concrete scene/character spoken in that narration line (no vague franchise names). Return ONLY valid JSON."},
                     {"role": "user", "content": prompt},
                 ],
                 "temperature": temperature,
@@ -251,7 +251,7 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
                 print(f"[SCRIPT] Passed quality gate via Gemini {model_id}", flush=True)
                 return parsed
             print(f"[SCRIPT RETRY] Gemini {model_id} failed gate ({reason}); retrying...", flush=True)
-            fix_prompt = prompt + f"\n\nFIX REQUIRED: Your draft was rejected because: {reason}. Return ALL 11-12 beats (122-142 total words) ending with the exact CTA beat!"
+            fix_prompt = prompt + f"\n\nFIX REQUIRED: Your draft was rejected because: {reason}. Return ALL 9 beats (strictly 8-10) (122-142 total words) ending with the exact CTA beat!"
             parsed2 = _call_gemini_rest_json(model_id, fix_prompt, temperature=min(0.85, temperature + 0.1))
             _track(parsed2)
             ok2, reason2 = _validate_script_quality(parsed2)
@@ -294,7 +294,7 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
             print("[SCRIPT] Passed quality gate via Cloudflare", flush=True)
             return parsed
         print(f"[SCRIPT CF RETRY] Llama 70B failed gate ({reason}); rewriting...", flush=True)
-        fix_prompt = prompt + f"\n\nCRITICAL REWRITE REQUIRED: {reason}. Write ALL 11-12 beats (122-142 total words) ending with the exact CTA beat!"
+        fix_prompt = prompt + f"\n\nCRITICAL REWRITE REQUIRED: {reason}. Write ALL 9 beats (strictly 8-10) (122-142 total words) ending with the exact CTA beat!"
         parsed2 = _call_cloudflare_70b_json(fix_prompt, temperature=0.78)
         _track(parsed2)
         ok2, reason2 = _validate_script_quality(parsed2)
