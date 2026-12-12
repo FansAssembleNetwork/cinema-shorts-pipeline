@@ -37,28 +37,103 @@ def _write_wav(path, samples, sr=44100, peak=0.75):
         wf.writeframes(buf)
 
 
-def _fetch_movie_bgm_ytdlp(base_query, music_mode, out_wav):
-    q = (base_query or "cinematic movie theme").strip()
-    search_q = f"{q} instrumental soundtrack" if music_mode == "ICONIC_OST" else f"{q} no copyright music"
+_BGM_REJECT_RE = re.compile(
+    r"\b(feat\.|ft\.|remix|karaoke|ringtone|podcast|dialogue|interview|8-bit|lullaby|piano cover|vocal|parody|tik\s*tok)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
+    """Fetch official movie/series instrumental soundtrack preview via Apple iTunes Search API (0 keys, never expires)."""
+    if (music_mode or "").upper() != "ICONIC_OST":
+        return False
+    q_base = re.sub(r"[^A-Za-z0-9\s:&'-]+", " ", (base_query or "").strip()).strip()
+    if not q_base:
+        return False
+
+    queries = [f"{q_base} original motion picture soundtrack", f"{q_base} soundtrack", f"{q_base} theme"]
+    best_url, best_score, best_label = None, -1, ""
+
+    for sq in queries:
+        try:
+            r = requests.get(
+                "https://itunes.apple.com/search",
+                params={"term": sq, "media": "music", "entity": "song", "limit": 12, "country": "US"},
+                headers=HTTP_HEADERS,
+                timeout=(4, 7),
+            )
+            if r.status_code != 200:
+                continue
+            for item in r.json().get("results", []):
+                purl = (item.get("previewUrl") or "").strip()
+                if not purl or not purl.startswith("http"):
+                    continue
+                tname = (item.get("trackName") or "").strip()
+                cname = (item.get("collectionName") or "").strip()
+                aname = (item.get("artistName") or "").strip()
+                genre = (item.get("primaryGenreName") or "").strip()
+                blob = f"{tname} {cname} {aname}"
+                if _BGM_REJECT_RE.search(blob):
+                    continue
+
+                score = 0
+                if genre.lower() in ("soundtrack", "classical", "instrumental", "tv soundtrack"):
+                    score += 35
+                if any(k in blob.lower() for k in ("soundtrack", "score", "motion picture", "theme", "suite", "main title")):
+                    score += 25
+                if any(k in tname.lower() for k in ("theme", "suite", "main title", "end credits", "overture", "portal", "destiny")):
+                    score += 15
+                q_toks = {w.lower() for w in re.findall(r"[A-Za-z0-9]{3,}", q_base) if w.lower() not in ("the", "and", "part", "movie", "series")}
+                b_toks = {w.lower() for w in re.findall(r"[A-Za-z0-9]{3,}", blob)}
+                score += len(q_toks & b_toks) * 12
+
+                if score > best_score:
+                    best_score = score
+                    best_url = purl
+                    best_label = f"{aname} - {tname} ({cname})"
+        except Exception:
+            continue
+        if best_score >= 60:
+            break
+
+    if not best_url or best_score < 25:
+        return False
+
+    tmp_m4a = os.path.join(work_dir, "itunes_bgm.m4a")
     try:
-        proc = subprocess.run(
-            ["yt-dlp", "--no-playlist", "--no-warnings", "-g", "-f", "bestaudio[ext=m4a]/bestaudio", f"ytsearch1:{search_q}"],
-            capture_output=True, text=True, timeout=9
-        )
-        lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip().startswith("http")]
-        if not lines:
+        rr = requests.get(best_url, headers=HTTP_HEADERS, timeout=(4, 10))
+        if rr.status_code != 200 or len(rr.content) < 50000:
             return False
-        subprocess.run([
-            "ffmpeg", "-y", "-ss", "00:00:18", "-t", "55", "-i", lines[0],
-            "-vn", "-ar", "44100", "-ac", "2",
-            "-af", "highpass=f=65,lowpass=f=6200",
-            out_wav
-        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=14)
+        with open(tmp_m4a, "wb") as fp:
+            fp.write(rr.content)
+
+        cdur = get_duration(tmp_m4a)
+        if cdur >= 16.0:
+            seg = max(14.0, min(28.0, cdur - 0.5))
+            fc = (
+                f"[0:a]atrim=0:{seg:.2f},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.6[a1];"
+                f"[0:a]atrim=0:{seg:.2f},asetpts=PTS-STARTPTS[a2];"
+                f"[a1][a2]acrossfade=d=2.0:c1=tri:c2=tri,"
+                f"highpass=f=65,lowpass=f=5600,atrim=0:54,asetpts=PTS-STARTPTS[out]"
+            )
+            subprocess.run([
+                "ffmpeg", "-y", "-i", tmp_m4a,
+                "-filter_complex", fc, "-map", "[out]",
+                "-vn", "-ar", "44100", "-ac", "2", out_wav,
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=14)
+        else:
+            subprocess.run([
+                "ffmpeg", "-y", "-stream_loop", "4", "-i", tmp_m4a, "-t", "54",
+                "-vn", "-ar", "44100", "-ac", "2",
+                "-af", "highpass=f=65,lowpass=f=5600,afade=t=in:st=0:d=0.6",
+                out_wav,
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=14)
+
         if os.path.exists(out_wav) and os.path.getsize(out_wav) > 200000:
-            print(f"[BGM AUTO-YT] Loaded '{search_q}'", flush=True)
+            print(f"[BGM AUTO-ITUNES] Loaded '{best_label}' (score={best_score})", flush=True)
             return True
     except Exception as e:
-        print(f"[BGM YT SKIP] {e}", flush=True)
+        print(f"[BGM ITUNES SKIP] {e}", flush=True)
     return False
 
 
@@ -68,6 +143,10 @@ def _fetch_bgm_internet_archive(theme, out_wav, work_dir):
         "dragon_fantasy": "dark cello fantasy orchestral",
         "wizarding_magic": "magical orchestral strings",
         "dune_scifi": "sci-fi ambient drone cinematic",
+        "monsterverse_titan": "epic dark brass percussion orchestral",
+        "batman_noir": "dark noir cello piano suspense",
+        "starwars_space": "epic space orchestra adventure",
+        "stranger_synth": "dark 80s synthwave suspense ambient",
         "mystery_dark": "dark suspense mystery piano",
     }
     kw = mood_queries.get(theme, "cinematic orchestral mystery")
@@ -119,6 +198,10 @@ def _synth_smooth_cinematic_pad(out_wav, theme="mystery_dark", sr=44100):
         "dragon_fantasy": [(146.83, 174.61, 220.0), (130.81, 174.61, 220.0), (116.54, 146.83, 174.61), (110.0, 138.59, 164.81)],
         "wizarding_magic": [(164.81, 196.0, 246.94), (146.83, 196.0, 246.94), (130.81, 164.81, 196.0), (123.47, 155.56, 185.0)],
         "dune_scifi": [(73.42, 110.0, 146.83), (65.41, 98.00, 130.81), (82.41, 110.0, 164.81), (73.42, 110.0, 146.83)],
+        "monsterverse_titan": [(65.41, 98.00, 130.81), (61.74, 92.50, 123.47), (73.42, 110.0, 146.83), (65.41, 98.00, 130.81)],
+        "batman_noir": [(110.0, 130.81, 155.56), (103.83, 130.81, 155.56), (98.00, 123.47, 146.83), (110.0, 130.81, 164.81)],
+        "starwars_space": [(130.81, 164.81, 196.0), (116.54, 146.83, 174.61), (146.83, 174.61, 220.0), (130.81, 164.81, 196.0)],
+        "stranger_synth": [(130.81, 155.56, 196.0), (116.54, 146.83, 174.61), (103.83, 130.81, 155.56), (98.00, 123.47, 146.83)],
         "mystery_dark": [(146.83, 174.61, 220.0), (116.54, 174.61, 233.08), (98.00, 146.83, 196.0), (110.0, 164.81, 220.0)],
     }
     chords = progressions.get(theme, progressions["mystery_dark"])
@@ -148,8 +231,8 @@ def _synth_soft_sub_hit(out_wav, sr=44100):
 
 def auto_resolve_movie_music(music_query, theme, music_mode, work_dir):
     bgm_wav = os.path.join(work_dir, "auto_bgm.wav")
-    if _fetch_movie_bgm_ytdlp(music_query, music_mode, bgm_wav):
-        bgm_source = "ytdlp_movie_theme"
+    if _fetch_movie_bgm_itunes(music_query, music_mode, bgm_wav, work_dir):
+        bgm_source = "itunes_official_ost"
     elif _fetch_bgm_internet_archive(theme, bgm_wav, work_dir):
         bgm_source = "internet_archive_orchestral"
     else:

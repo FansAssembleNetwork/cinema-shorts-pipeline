@@ -112,22 +112,24 @@ def _gemini_vision_rest(parts, state):
     return None
 
 
-def _frame_image_9x16(img_bytes, out_jpg):
-    src = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-    w, h = src.size
-    if w / float(h) > 1.15:
-        bg = ImageOps.fit(src, (OVERSCAN_W, OVERSCAN_H), method=Image.Resampling.LANCZOS)
-        bg = ImageEnhance.Brightness(bg.filter(ImageFilter.GaussianBlur(radius=30))).enhance(0.42)
-        fg_w = OVERSCAN_W
-        fg_h = min(int(OVERSCAN_H * 0.66), int(fg_w * (h / float(w))))
-        fg = ImageEnhance.Contrast(ImageOps.fit(src, (fg_w, fg_h), method=Image.Resampling.LANCZOS)).enhance(1.06)
-        bg.paste(fg, (0, (OVERSCAN_H - fg_h) // 2 + 30))
-        final_im = bg
-    else:
-        final_im = ImageEnhance.Contrast(ImageOps.fit(src, (OVERSCAN_W, OVERSCAN_H), method=Image.Resampling.LANCZOS)).enhance(1.05)
-    final_im.save(out_jpg, format="JPEG", quality=92)
-    return True
+def _frame_image_9x16(img_bytes, out_jpg, *args, **kwargs):
+    """Full-bleed 9:16 theatrical center-crop (upper-center bias keeps faces framed, ZERO blur letterbox bars)."""
+    from io import BytesIO
+    from PIL import Image, ImageEnhance, ImageOps
 
+    try:
+        im = Image.open(BytesIO(img_bytes)).convert("RGB")
+        if im.width < 640 or im.height < 360:
+            return False
+        framed = ImageOps.fit(im, (VIDEO_W, VIDEO_H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.36))
+        framed = ImageEnhance.Sharpness(framed).enhance(1.12)
+        framed = ImageEnhance.Contrast(framed).enhance(1.06)
+        framed = ImageEnhance.Color(framed).enhance(1.05)
+        framed.save(out_jpg, "JPEG", quality=94)
+        return os.path.exists(out_jpg) and os.path.getsize(out_jpg) > 18000
+    except Exception as e:
+        print(f"[FRAME 9x16 ERR] {e}", flush=True)
+        return False
 
 def _build_clean_ai_prompt(prompt_text, beat_idx=0):
     """Build a raw, live-action 35mm movie-frame prompt that avoids artificial CGI sheen."""
@@ -193,111 +195,245 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
     return False
 
 
-_FRANCHISE_VISUAL_BIBLE = [
+_CHARACTER_VISUAL_BIBLE = [
     (
-        ("doctor doom", "doomsday", "latveria", "victor von doom"),
-        "brushed gunmetal Latverian steel mask with riveted edges and shadowed eye slits, heavy dark forest-green hooded wool cloak with ornate silver clasps, faint emerald arcane energy sparks, gothic stone chamber, IMAX 65mm anamorphic cinema still, Russo Brothers dark theatrical color grading",
+        ("clea",),
+        "live-action MCU Clea portrayed as a fierce pale woman with long straight platinum-silver hair, smoky dark-violet eye makeup, sleek textured metallic deep-purple and obsidian tactical bodysuit with subtle arcane silver piping, gripping a glowing purple crystalline energy dagger slicing a jagged neon-violet dimensional rift in a dark New York night street, NO crown, NO tiara, NO red cloak",
     ),
     (
-        ("venom", "symbiote", "spider-man", "spiderman", "brand new day", "peter parker"),
-        "textured crimson-and-navy woven Spider-Man suit with raised webbing, glossy black liquid alien symbiote tendrils glistening under wet New York neon night rain, shallow depth of field, Sony/Marvel 35mm theatrical cinema still",
+        ("doctor doom", "victor von doom", "doom's", "dr doom", "dr. doom"),
+        "live-action Doctor Doom wearing an iconic brushed gunmetal-titanium Latverian steel faceplate mask with riveted brow seams, stern metallic scowl, and deeply shadowed eye slits, draped in a heavy dark forest-green woven wool hooded cloak pinned with ornate twin silver circular clasps over hammered steel gauntlets, faint emerald arcane sparks, gothic Latverian castle stone chamber, NO red scarf, NO red fabric, NO crown",
     ),
     (
-        ("scarlet witch", "wanda", "chaos magic", "wandavision", "multiverse of madness"),
-        "weathered dark crimson Scarlet Witch battle coat and sculpted crown silhouette, glowing ruby-red chaos magic wisps cutting through dark mist, dramatic chiaroscuro rim lighting, 35mm MCU theatrical still",
+        ("scarlet witch", "wanda maximoff", "wanda"),
+        "live-action MCU Wanda Maximoff as Scarlet Witch with wavy auburn hair, weathered dark-crimson sculpted leather corset and tattered burgundy battle coat, crimson sculpted headband tiara, fingertips crackling with swirling ruby-red chaos magic wisps, intense emotional expression, dramatic chiaroscuro rim lighting",
     ),
     (
-        ("deadpool", "wolverine", "anchor being", "paradox", "tva", "loki", "x-men"),
-        "scuffed matte crimson-and-black Deadpool tactical suit or weathered yellow-and-navy Wolverine suit with metallic claws, dusty Void wasteland or retro-futuristic TVA brass corridor lighting, anamorphic lens flare, IMAX 35mm cinema still",
+        ("doctor strange", "stephen strange", "strange"),
+        "live-action MCU Doctor Strange with dark hair streaked with silver at the temples and neat goatee, intricate layered navy-blue mystic tunic, crimson Cloak of Levitation with high embroidered collar, brass Eye of Agamotto amulet, glowing golden-orange circular Eldritch mandala spells around hands, Sanctum Sanctorum twilight",
     ),
     (
-        ("godzilla", "kong", "supernova", "spacegodzilla", "monsterverse", "hollow earth", "titan"),
-        "colossal weathered dark-scaled Godzilla with glowing bioluminescent dorsal plates and massive battle-scarred Kong with glowing crystalline infection veins, towering against a shattered storm sky with cosmic meteor crystals and Hollow Earth mist, Legendary Pictures IMAX wide-angle scale, moody teal-and-amber atmospheric dust",
+        ("spider-man", "spiderman", "peter parker"),
+        "live-action MCU Spider-Man in textured red-and-navy woven fabric suit with subtle raised black webbing and expressive mechanical white lens eyes, crouching on wet rain-slicked New York skyscraper ledge under glowing neon reflections",
     ),
     (
-        ("dune", "atreides", "arrakis", "fremen", "sandworm", "water of life", "bene gesserit"),
-        "matte-black weathered Fremen stillsuit with nose-tube catchpocket and dusty desert cloak, piercing glowing sapphire-blue Eyes of Ibad, vast golden Arrakis desert dunes and brutalist monolithic stone architecture, Denis Villeneuve IMAX 65mm film grain, Greig Fraser muted ochre and slate color grading",
+        ("venom", "symbiote", "eddie brock"),
+        "glossy pitch-black living liquid alien symbiote with glistening wet organic tendrils, razor-sharp jagged white eyes and menacing tendrils creeping across dark metallic surface or laboratory glass containment vial, moody neon-lit dark shadows",
     ),
     (
-        ("harry potter", "hogwarts", "dumbledore", "voldemort", "ravenclaw", "slytherin", "gryffindor", "marauder", "wizarding"),
-        "weathered dark wool Hogwarts robes over subtle house crest attire, ancient gothic Scottish castle stone corridors illuminated by floating candles and flickering torchlight, misty atmospheric dust motes, Warner Bros 35mm theatrical cinematography",
+        ("deadpool", "wade wilson"),
+        "live-action Deadpool in scuffed matte crimson-and-black paneled tactical leather suit with expressive white mask eyes, twin katana hilts strapped across back, weathered belt pouches, cinematic dusty wasteland lighting",
     ),
     (
-        ("star wars", "jedi", "sith", "starfighter", "mandalorian", "grogu", "skywalker"),
-        "lived-in scuffed sci-fi flight gear and weathered metallic starship paneling, glowing plasma lightsaber or hyperdrive blue glow, industrial corridor haze, ILM practical cinema photography, anamorphic 35mm grain",
+        ("wolverine", "logan"),
+        "live-action Wolverine with rugged bearded face, tousled dark hair, weathered yellow-and-navy battle-scuffed tactical suit, three gleaming silver adamantium claws extended from knuckles, dusty overcast golden-hour light",
     ),
     (
-        ("batman", "gotham", "joker", "penguin", "dc", "superman", "man of tomorrow"),
-        "rain-drenched Gotham City neo-noir streets, textured dark charcoal tactical armor and weathered cape, amber streetlight reflections on wet asphalt, Greig Fraser dark anamorphic 35mm cinema still",
+        ("loki", "god of stories"),
+        "live-action MCU Loki with shoulder-length swept-back dark hair, long textured dark-emerald woven wool trench coat and leather tunic, glowing emerald-gold timeline threads weaving through his hands in a dark cosmic citadel",
     ),
     (
-        ("house of the dragon", "targaryen", "westeros", "game of thrones", "dunk", "dragon"),
-        "weathered black-and-crimson embossed medieval leather armor, torchlit castle stone hall, ash-filled stormy sky with distant winged dragon silhouette, HBO 35mm prestige television cinematography",
+        ("godzilla",),
+        "colossal live-action MonsterVerse Godzilla with craggy charcoal-obsidian armored reptile hide, jagged dorsal spines pulsing intensely with radiant electric-blue or neon-magenta nuclear bioluminescence, towering in misty storm rain with human-scale helicopters or shattered skyline in foreground",
     ),
     (
-        ("stranger things", "hawkins", "upside down", "vecna"),
-        "1980s practical film look, dark crimson lightning cracking across Upside Down ash-filled sky, retro suburban night fog, flickering practical light, 35mm Kodak film grain",
+        ("spacegodzilla", "crystalline titan", "cosmic titan"),
+        "colossal live-action cosmic crystal-armored kaiju silhouette with massive jagged translucent amethyst-and-cyan crystal spires jutting from its shoulders, glowing cosmic aura crackling against a dark meteor-streaked storm sky over ruined city dust",
+    ),
+    (
+        ("kong",),
+        "colossal live-action MonsterVerse Kong with weathered silver-streaked dark brown fur, deep battle scars across broad chest, intense expressive amber eyes, glowing dark crystalline energy veins spreading along massive forearm in misty Hollow Earth jungle",
+    ),
+    (
+        ("paul atreides", "muad'dib", "fremen", "chani", "stilgar"),
+        "live-action Dune Fremen warrior wearing a matte-charcoal weathered form-fitting stillsuit with ribbed moisture tubing, nose-tube catchpocket, and dusty sand-colored desert cloak, piercing luminous sapphire-blue Eyes of Ibad, windblown golden Arrakis sandstorm haze",
+    ),
+    (
+        ("sandworm", "shai-hulud"),
+        "colossal live-action Dune sandworm breaching from towering golden Arrakis desert dunes, vast ring of thousands of translucent crystalline teeth, monumental wall of ochre dust under blazing desert sun",
+    ),
+    (
+        ("harry potter", "hermione", "ron weasley", "marauder", "hogwarts student"),
+        "live-action Wizarding World wizard in tailored dark charcoal wool Hogwarts robes over subtle knit sweater and white collared shirt, holding a carved dark wooden wand emitting warm luminous sparks inside an ancient candlelit Scottish gothic stone corridor",
+    ),
+    (
+        ("dumbledore", "voldemort", "snape", "ravenclaw", "slytherin"),
+        "live-action Wizarding World dark-fantasy wizard in richly textured antique embroidered medieval robes inside a towering gothic Scottish castle library or Great Hall lit by floating warm candles and stormy blue window light",
+    ),
+    (
+        ("batman", "bruce wayne"),
+        "live-action The Batman in battle-scuffed matte dark-charcoal armored batsuit with stitched leather cowl, rigid collar, and heavy wet black cape, standing in pouring Gotham rain beneath warm sodium-amber streetlights and steam",
+    ),
+    (
+        ("superman", "clark kent", "man of tomorrow"),
+        "live-action cinematic Superman in textured royal-blue Kryptonian suit with bold crimson-and-gold shield crest and flowing crimson cape, dramatic golden sunrise rim lighting over glass Metropolis skyline",
+    ),
+    (
+        ("targaryen", "daemon", "rhaenyra", "aemond", "dragon"),
+        "live-action House of the Dragon medieval Targaryen noble with long braided platinum-white hair, dark black-and-crimson embossed leather-and-steel armor, torchlit gothic stone keep with smoke and massive winged dragon silhouette in stormy sky",
+    ),
+    (
+        ("star wars", "jedi", "sith", "darth", "mandalorian", "starfighter"),
+        "live-action Star Wars practical cinema frame with scuffed weathered metallic flight armor or coarse woven Jedi cloak, glowing plasma lightsaber blade casting crisp colored light across smoky industrial starship corridor",
+    ),
+    (
+        ("vecna", "upside down", "hawkins", "eleven", "stranger things"),
+        "live-action Stranger Things 1980s practical horror frame, eerie dark Upside Down atmosphere with floating white ash spores, twisted wet crimson-black organic vines, and dramatic red lightning splitting dark storm clouds over suburban silhouette",
+    ),
+]
+
+_WORLD_CINEMA_BIBLE = [
+    (
+        ("marvel", "mcu", "avengers", "doomsday", "secret wars", "doctor strange", "deadpool", "spider-man", "loki", "x-men"),
+        "IMAX 65mm anamorphic Marvel Studios theatrical cinematography, high-contrast teal-and-amber dramatic lighting, volumetric smoke, ultra-crisp practical costume texture, shallow depth of field",
+    ),
+    (
+        ("godzilla", "kong", "supernova", "monsterverse", "hollow earth", "titan"),
+        "Legendary Pictures IMAX 70mm monumental low-angle scale cinematography, thick atmospheric storm rain and dust haze, dramatic cyan-and-amber volumetric glow",
+    ),
+    (
+        ("dune", "arrakis", "atreides", "fremen", "water of life", "messiah"),
+        "Denis Villeneuve and Greig Fraser IMAX 65mm cinematography, brutalist monolithic scale, muted desert ochre and slate-blue color grading, natural dusty sunlight and fine 35mm film grain",
+    ),
+    (
+        ("harry potter", "hogwarts", "wizarding", "dumbledore", "ravenclaw"),
+        "Warner Bros 35mm dark-fantasy theatrical cinematography, rich candlelight gold contrasting cold Scottish twilight blue, drifting dust motes, authentic aged stone and parchment textures",
+    ),
+    (
+        ("batman", "gotham", "dc", "superman"),
+        "Greig Fraser neo-noir anamorphic 35mm cinematography, rain-slicked reflections, deep moody shadows with warm amber highlights, tactile film grain",
+    ),
+    (
+        ("house of the dragon", "game of thrones", "westeros", "targaryen", "dunk"),
+        "HBO prestige 35mm medieval cinematography, natural flickering firelight and overcast grey mist, gritty practical wool, iron, and stone textures",
+    ),
+    (
+        ("star wars", "starfighter", "mandalorian"),
+        "ILM practical live-action sci-fi cinematography, lived-in weathered metal surfaces, subtle anamorphic blue lens flare, atmospheric corridor haze",
+    ),
+    (
+        ("stranger things", "hawkins", "upside down"),
+        "1980s Kodak 35mm practical film cinematography, nocturnal fog, flickering practical lamps, deep indigo shadows and red storm flashes",
     ),
 ]
 
 
 def _enhance_cinematic_ai_prompt(prompt_text, state=None):
-    """Inject 90% film-accurate franchise costume, set, lens, and color-grading specs into FLUX prompts."""
+    """Build 90% film-accurate prompt: match character costumes ONLY from this beat's own prompt (zero bleed across beats)."""
     base = str(prompt_text or "").strip()
-    ctx = f"{base} {(state or {}).get('fallback_entity', '')}".lower()
-    bible_hits = []
-    for kws, style_spec in _FRANCHISE_VISUAL_BIBLE:
-        if any(k in ctx for k in kws):
-            bible_hits.append(style_spec)
-            if len(bible_hits) >= 2:
+    beat_low = base.lower()
+    world_low = f"{beat_low} {(state or {}).get('fallback_entity', '')}".lower()
+
+    char_hits = []
+    for kws, spec in _CHARACTER_VISUAL_BIBLE:
+        if any(k in beat_low for k in kws):
+            char_hits.append(spec)
+            if len(char_hits) >= 2:
                 break
-    style_block = (
-        "; ".join(bible_hits)
-        if bible_hits
-        else "authentic live-action blockbuster costume and set design, moody dramatic key lighting, 35mm anamorphic IMAX cinema still, shallow depth of field"
+
+    world_spec = "authentic live-action blockbuster 35mm anamorphic IMAX cinema frame, moody theatrical rim lighting, natural skin and fabric texture, shallow depth of field"
+    for kws, spec in _WORLD_CINEMA_BIBLE:
+        if any(k in world_low for k in kws):
+            world_spec = spec
+            break
+
+    parts = [f"Authentic live-action theatrical film still: {base}."]
+    if char_hits:
+        parts.append("Screen-accurate character details: " + "; ".join(char_hits) + ".")
+    parts.append(f"Cinematography: {world_spec}.")
+    parts.append(
+        "Vertical 9:16 full-bleed single cinematic frame, realistic film grain, photorealistic live-action photography. "
+        "STRICTLY NO text, NO captions, NO logos, NO watermarks, NO comic book drawing, NO cartoon, NO poster collage, NO floating heads, NO split screen."
     )
-    return (
-        f"{base}. Authentic live-action movie still frame, {style_block}. "
-        f"Vertical 9:16 full-bleed cinematic composition, natural skin texture, realistic film grain, "
-        f"NO text, NO typography, NO movie logos, NO watermarks, NO poster collage, NO floating heads, NO split screen."
-    )
+    return " ".join(parts)[:1950]
+
+
+def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None):
+    """Try Cloudflare FLUX.2 [klein] 4B (~104 neurons/img, higher prompt adherence), fallback to FLUX.1 [schnell] steps=8."""
+    import base64
+    from io import BytesIO
+    from PIL import Image, ImageEnhance
+
+    if state and state.get("cf_quota_hit"):
+        return None
+
+    cf_acc = (os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID") or "").strip()
+    cf_tok = (os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("CF_API_TOKEN") or "").strip()
+    if not cf_acc or not cf_tok:
+        print("[CF FLUX ERR] Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN", flush=True)
+        return None
+
+    full_prompt = _enhance_cinematic_ai_prompt(prompt_text, state=state)
+    headers = {"Authorization": f"Bearer {cf_tok}"}
+
+    def _save_cf_resp(resp):
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        if "image/" in ctype:
+            raw_bytes = resp.content
+        else:
+            data = resp.json()
+            b64_img = (data.get("result") or {}).get("image", "")
+            raw_bytes = base64.b64decode(b64_img) if b64_img else b""
+        if not raw_bytes or len(raw_bytes) < 10000:
+            return None
+        im = Image.open(BytesIO(raw_bytes)).convert("RGB").resize((VIDEO_W, VIDEO_H), Image.Resampling.LANCZOS)
+        im = ImageEnhance.Sharpness(im).enhance(1.08)
+        im.save(out_jpg, "JPEG", quality=94)
+        return out_jpg
+
+    if not (state and state.get("flux2_unavailable")):
+        url_f2 = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-2-klein-4b"
+        try:
+            r2 = requests.post(
+                url_f2,
+                headers=headers,
+                files={
+                    "prompt": (None, full_prompt),
+                    "width": (None, "576"),
+                    "height": (None, "1024"),
+                },
+                timeout=(6, 32),
+            )
+            if r2.status_code == 200:
+                saved = _save_cf_resp(r2)
+                if saved:
+                    return saved
+            elif r2.status_code == 429:
+                if state is not None:
+                    state["cf_quota_hit"] = True
+                print("[CF FLUX QUOTA] HTTP 429 on flux-2-klein-4b.", flush=True)
+                return None
+            else:
+                if state is not None:
+                    state["flux2_unavailable"] = True
+                print(f"[CF FLUX2 FALLBACK] HTTP {r2.status_code} -> switching to flux-1-schnell steps=8 ({r2.text[:120]})", flush=True)
+        except Exception as e:
+            print(f"[CF FLUX2 EXC] {e} -> falling back to flux-1-schnell steps=8", flush=True)
+
+    url_f1 = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    try:
+        r1 = requests.post(
+            url_f1,
+            headers={**headers, "Content-Type": "application/json"},
+            json={"prompt": full_prompt, "steps": 8, "width": 576, "height": 1024},
+            timeout=(6, 32),
+        )
+        if r1.status_code == 429:
+            if state is not None:
+                state["cf_quota_hit"] = True
+            print("[CF FLUX QUOTA] HTTP 429 on flux-1-schnell; switching remaining beats to fallback.", flush=True)
+            return None
+        if r1.status_code != 200:
+            print(f"[CF FLUX1 ERR] HTTP {r1.status_code}: {r1.text[:140]}", flush=True)
+            return None
+        return _save_cf_resp(r1)
+    except Exception as e:
+        print(f"[CF FLUX1 EXC] {e}", flush=True)
+        return None
 
 
 def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None, is_explicit_ai=True):
-    prompt_text = _enhance_cinematic_ai_prompt(prompt_text, state=state)
-    """Hard 5-image cap per Short: 1 Hook + 3 Body (explicit ai_scene prioritized) + 1 Outro."""
-    bucket = None
-    if state is not None:
-        last_idx = state.get("last_idx", -1)
-        with state["budget_lock"]:
-            if beat_idx == 0 and state.get("hook_ai_left", 0) > 0:
-                state["hook_ai_left"] -= 1
-                bucket = "hook_ai_left"
-            elif beat_idx == last_idx and state.get("outro_ai_left", 0) > 0:
-                state["outro_ai_left"] -= 1
-                bucket = "outro_ai_left"
-            elif is_explicit_ai and state.get("body_ai_left", 0) > 0:
-                state["body_ai_left"] -= 1
-                bucket = "body_ai_left"
-            elif state.get("spare_ai_left", 0) > 0:
-                state["spare_ai_left"] -= 1
-                bucket = "spare_ai_left"
-            else:
-                return None
-    if _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=beat_idx, state=state):
-        return "flux_ai"
-    if state is not None and bucket:
-        with state["budget_lock"]:
-            state[bucket] += 1
-    return None
-
-
-_UNRELEASED_TMDB_RE = re.compile(
-    r"\b(doomsday|secret wars|dune[:\s]+(?:part\s*three|messiah)|batman\s+part\s*ii|batman\s*2|"
-    r"hunt for gollum|harry potter\s*\(?hbo|house of the dragon\s*season\s*3)\b",
-    flags=re.IGNORECASE,
-)
-
+    return _call_cf_flux_v18_1(prompt_text, out_jpg, state=state)
 
 def _fetch_tmdb_assets_for_entity(entity_title):
     """Fetch real scene stills: TV episode stills FIRST (never posters), skipping unreleased titles."""
@@ -325,7 +461,7 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                         for ep in sr.json().get("episodes", [])[:12]:
                             sp = ep.get("still_path")
                             if sp:
-                                u = f"https://image.tmdb.org/t/p/w1280{sp}"
+                                u = f"https://image.tmdb.org/t/p/original{sp}"
                                 if u not in seen:
                                     seen.add(u)
                                     stills.append(u)
@@ -346,16 +482,23 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                 elif len(clean_bds) > 4:
                     clean_bds = clean_bds[2:]
                 for b in clean_bds[:14]:
-                    u = f"https://image.tmdb.org/t/p/w1280{b['file_path']}"
+                    u = f"https://image.tmdb.org/t/p/original{b['file_path']}"
                     if u not in seen:
                         seen.add(u)
                         stills.append(u)
 
             vr = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/videos", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
             if vr.status_code == 200:
+                tr_added = 0
                 for v in vr.json().get("results", []):
                     if v.get("site") == "YouTube" and v.get("key") and v.get("type") in ("Clip", "Trailer", "Teaser"):
                         yt_keys.append(v["key"])
+                        if tr_added < 3:
+                            tu = f"https://i.ytimg.com/vi/{v['key']}/maxresdefault.jpg"
+                            if tu not in seen:
+                                seen.add(tu)
+                                stills.append(tu)
+                                tr_added += 1
 
             if len(stills) >= 12:
                 break
@@ -410,7 +553,7 @@ def _pick_clean_yt_candidate(lines):
     return best_id
 
 
-def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=7):
+def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=8):
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state["vision_blocked"]:
         return None
@@ -426,7 +569,7 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
             f"Pick the ONE image index that is a CLEAN, unedited movie/TV scene frame matching the narration. "
             f"STRICTLY REJECT (give score <= 2): any YouTube host or commentator speaking to camera in a room/in front of shelves, "
             f"split-screen or side-by-side comparison frames, large channel watermarks or burned-in subtitles, "
-            f"promotional cast posters, floating-head collages, burned-in meme captions or large overlaid text, cartoon stickers, reaction memes, blank/black frames, or unrelated characters. "
+            f"promotional cast posters, floating-head collages, movie/trailer title cards, YouTube thumbnail text overlays, burned-in captions or studio logos, cartoon stickers, blank/black frames, or ANY image showing a different character or unrelated scene than the narration. ONLY score 8-10 if the image clearly and accurately depicts the exact character, creature, prop, or location mentioned in the narration. "
             f"Return STRICT JSON: {{\"best_index\": 0, \"score\": 1-10}}."
         )
     })
@@ -525,70 +668,8 @@ def _fetch_apple_preview_url(entity_title, state):
 
 
 def _extract_apple_preview_clip(resolved_ent, expected_subject, narration, dur, out_mp4, work_dir, idx, claim_fn, state):
-    """Slice a clean, Vision-checked 9:16 moving clip from an official Apple TV/Movie preview."""
-    if state.get("auto_clips_left", 0) <= 0:
-        return None, None
-    purl = _fetch_apple_preview_url(resolved_ent, state)
-    if not purl:
-        return None, None
-
-    slug = re.sub(r"[^a-z0-9]+", "_", resolved_ent.lower()).strip("_")[:32]
-    cand_frames = []
-    for t_i, ts in enumerate((5 + (idx % 3) * 4, 15 + (idx % 3) * 5)):
-        mkey = f"apple:{slug}:{ts // 8}"
-        if not claim_fn(mkey, dry_run=True):
-            continue
-        fp = os.path.join(work_dir, f"apple_probe_{idx:02d}_{t_i}.jpg")
-        try:
-            subprocess.run(
-                ["ffmpeg", "-y", "-ss", str(ts), "-i", purl, "-frames:v", "1", "-q:v", "4", fp],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
-            )
-            if os.path.exists(fp) and os.path.getsize(fp) > 8000:
-                cand_frames.append((ts, mkey, fp))
-        except Exception:
-            continue
-
-    if not cand_frames:
-        return None, None
-
-    if not state["vision_blocked"]:
-        best_idx = _vision_pick_best_image(
-            [fp for _, _, fp in cand_frames], expected_subject, narration, state, min_score=6
-        )
-        if best_idx is None:
-            return None, None
-    else:
-        best_idx = 0
-
-    chosen_ts, chosen_key, _ = cand_frames[best_idx]
-    if not claim_fn(chosen_key, dry_run=False):
-        return None, None
-
-    vf = (
-        f"split=2[bg][fg];"
-        f"[bg]scale=144:256:force_original_aspect_ratio=increase,crop=144:256,"
-        f"gblur=sigma=4,eq=brightness=-0.18,scale={VIDEO_W}:{VIDEO_H}:flags=bilinear[bgb];"
-        f"[fg]scale={VIDEO_W}:-2:flags=lanczos,eq=contrast=1.06:saturation=1.06[fgs];"
-        f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2+30,fps={FPS},tpad=stop_mode=clone:stop_duration=2,setsar=1,format=yuv420p"
-    )
-    try:
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-ss", str(chosen_ts), "-t", f"{dur + 0.15:.3f}", "-i", purl,
-                "-an", "-vf", vf,
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-t", f"{dur:.3f}", out_mp4,
-            ],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=18,
-        )
-        if os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 35000:
-            with state["budget_lock"]:
-                state["auto_clips_left"] = max(0, state.get("auto_clips_left", 0) - 1)
-            return out_mp4, chosen_key
-    except Exception:
-        pass
+    """Disabled in v18.1: images-only high-accuracy pipeline (AI + original-res TMDB/trailer stills)."""
     return None, None
-
 
 def _render_nonloop_montage(selected_clips, dur, out_mp4):
     """Stitch 1-5 DISTINCT clips end-to-end with clean edge/subtitle crop and ZERO looping."""

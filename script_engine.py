@@ -58,14 +58,14 @@ def _validate_script_quality(script):
     if not isinstance(script, dict):
         return False, "Output is not a JSON object"
     beats = script.get("beats") or []
-    if len(beats) < 8 or len(beats) > 10:
+    if len(beats) < 9 or len(beats) > 10:
         return False, f"Got {len(beats)} beats (need 8-10 so video runs 42-46 seconds at high-retention pace)"
 
     narration_lines = [(b.get("narration") or "").strip() for b in beats]
     full_text = " ".join(narration_lines).lower()
     total_words = sum(len(ln.split()) for ln in narration_lines)
 
-    if total_words < 85 or total_words > 118:
+    if total_words < 96 or total_words > 118:
         return False, f"Word count {total_words} out of range (need 92-112 words for a punchy 42-46s Short)"
 
     short_beats = sum(1 for ln in narration_lines if len(ln.split()) < 7)
@@ -89,6 +89,12 @@ def _validate_script_quality(script):
     found_cliches = [c for c in BANNED_CLICHES if c in full_text]
     if found_cliches:
         return False, f"Contains stiff or cliche phrases: {', '.join(found_cliches)}"
+
+    first_line = narration_lines[0].lower()
+    if any(first_line.startswith(p) for p in ("everyone missed", "most fans missed", "did you notice that everyone")):
+        return False, "Beat 0 uses recycled 'Everyone missed' opener; open with a fresh, specific curiosity-gap question"
+    if "doctor doomsday" in full_text or "doctor doomsday" in str(script.get("title", "")).lower():
+        return False, "Title or narration wrote 'Doctor Doomsday' instead of 'Doctor Doom' / 'Avengers: Doomsday'"
 
     return True, "ok"
 
@@ -122,7 +128,8 @@ def _sanitize_script_text(script):
     if not isinstance(script, dict):
         return script
     if script.get("title"):
-        script["title"] = re.sub(r"\?{2,}", "?", re.sub(r"!{2,}", "!", str(script["title"]))).strip()
+        t_clean = re.sub(r"\bDoctor\s+Doomsday\b", "Doctor Doom", str(script["title"]), flags=re.IGNORECASE)
+        script["title"] = re.sub(r"\?{2,}", "?", re.sub(r"!{2,}", "!", t_clean)).strip()
     if script.get("cliffhanger_hook"):
         script["cliffhanger_hook"] = str(script["cliffhanger_hook"]).strip().rstrip("?!.")
     for b in script.get("beats") or []:
@@ -171,7 +178,7 @@ def _call_groq_70b_json(prompt, temperature=0.70):
                 "model": g_model,
                 "response_format": {"type": "json_object"},
                 "messages": [
-                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. HIGH-RETENTION VISUAL & HOOK RULES (v18.0): 1) Beat 0 MUST open with a sharp curiosity-gap question or shocking mystery hook (under 12 words). 2) Set visual_mode='ai_scene' on 4 to 5 key beats (ALWAYS Beat 0 Hook, key climax/unreleased theory beats, and the final beat) and write ultra-specific live-action image_prompt descriptions matching the exact costume, prop, face mood, lighting, and setting of the spoken line. 3) For visual_mode='real_scene' beats, set expected_subject to the exact concrete scene/character spoken in that narration line (no vague franchise names). Return ONLY valid JSON."},
+                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. HIGH-RETENTION VISUAL, SYNC & HOOK RULES (v18.1): 1) Write STRICTLY 9 or 10 beats totaling 100-112 words (42-46 seconds runtime). ONE single visual idea/subject per beat so the image switches at the EXACT moment the voice moves to the next point (never pack two different characters or scenes into one beat). 2) NEVER start Beat 0 with 'Everyone missed' — open with a sharp curiosity-gap question under 13 words. Never write 'Doctor Doomsday' (always 'Doctor Doom' or 'Avengers: Doomsday'). 3) Blend real movie/series scenes and AI frames: set visual_mode='ai_scene' on 5 key beats (Beat 0 Hook, unreleased/theory moments, climax) and 'real_scene' on 4-5 established movie/series beats. 4) Write a rich 25-40 word film-director image_prompt on EVERY beat (both ai_scene and real_scene) specifying: [camera framing] + [exact character name, hair, expression, exact movie costume & colors] + [specific action/prop] + [movie location] + [lighting]. NEVER name unrelated characters in a beat's image_prompt. 5) On real_scene beats, set expected_subject to the exact concrete character/scene spoken in that beat (no posters or generic titles). Return ONLY valid JSON."},
                     {"role": "user", "content": prompt},
                 ],
                 "temperature": temperature,

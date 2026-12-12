@@ -61,6 +61,8 @@ def run_pipeline():
 
         print(f"[STAGE 3] Generating script for {topic['upcoming_title']} (+{time.time()-t_start:.1f}s)", flush=True)
         script = generate_validated_script(topic, cfg, past_entries)
+        if script.get("title"):
+            script["title"] = re.sub(r"\bDoctor\s+Doomsday\b", "Doctor Doom", str(script["title"]), flags=re.IGNORECASE)
         beats = script.get("beats", [])
         if not beats:
             raise RuntimeError("Script engine returned zero beats.")
@@ -150,7 +152,7 @@ def health():
     return jsonify({
         "status": "ok",
         "version": "v17.3",
-        "giphy_api": "disabled_v18", "ai_flux": "enabled_visual_bible",
+        "giphy_api": "disabled_v18", "ai_flux": "flux2_klein_plus_schnell8_v18_1", "bgm_engine": "itunes_ost_plus_cc",
         "apple_previews": "enabled",
         "gcs_vault_bucket": GCS_CLIP_BUCKET or "unset",
         "gcs_vault_clips": len(vault.get("blobs") or []),
