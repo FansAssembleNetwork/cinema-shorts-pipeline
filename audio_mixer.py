@@ -38,7 +38,7 @@ def _write_wav(path, samples, sr=44100, peak=0.75):
 
 
 _BGM_REJECT_RE = re.compile(
-    r"\b(feat\.|ft\.|remix|karaoke|ringtone|podcast|dialogue|interview|8-bit|lullaby|piano cover|vocal|parody|tik\s*tok)\b",
+    r"\b(feat\.|ft\.|metallica|rock|metal|guitar|remix|karaoke|ringtone|podcast|dialogue|interview|8-bit|lullaby|vocal|singer|pop|rap|hip\s*hop|parody|tik\s*tok|version|pt\.\s*2)\b",
     flags=re.IGNORECASE,
 )
 
@@ -46,7 +46,7 @@ _BGM_REJECT_RE = re.compile(
 def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
     """Fetch official movie/series instrumental soundtrack preview via Apple iTunes Search API (0 keys, never expires)."""
     print(f"[BGM MODE] music_mode={music_mode!r} query={base_query!r}", flush=True)
-    if (music_mode or "").upper() in ("CC_ONLY", "SYNTH_ONLY", "NONE", "OFF"):
+    if (music_mode or "").upper() != "ICONIC_OST":
         return False
     q_base = re.sub(r"[^A-Za-z0-9\s:&'-]+", " ", (base_query or "").strip()).strip()
     if not q_base:
@@ -54,6 +54,7 @@ def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
 
     # Map unreleased sequels/spin-offs to their released franchise soundtracks on Apple iTunes
     franchise_roots = [
+        (("jumanji",), "Jumanji Henry Jackman"),
         (("godzilla", "kong", "supernova", "monsterverse"), "Godzilla x Kong"),
         (("dune", "arrakis", "atreides"), "Dune Hans Zimmer"),
         (("avengers", "doomsday", "secret wars", "doctor doom"), "Avengers Alan Silvestri"),
@@ -139,7 +140,7 @@ def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
                 f"[0:a]atrim=0:{seg:.2f},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.6[a1];"
                 f"[0:a]atrim=0:{seg:.2f},asetpts=PTS-STARTPTS[a2];"
                 f"[a1][a2]acrossfade=d=2.0:c1=tri:c2=tri,"
-                f"highpass=f=65,lowpass=f=5600,atrim=0:54,asetpts=PTS-STARTPTS[out]"
+                f"highpass=f=65,lowpass=f=5600,atrim=0:64,asetpts=PTS-STARTPTS[out]"
             )
             subprocess.run([
                 "ffmpeg", "-y", "-i", tmp_m4a,
@@ -148,7 +149,7 @@ def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
             ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=14)
         else:
             subprocess.run([
-                "ffmpeg", "-y", "-stream_loop", "4", "-i", tmp_m4a, "-t", "54",
+                "ffmpeg", "-y", "-stream_loop", "4", "-i", tmp_m4a, "-t", "64",
                 "-vn", "-ar", "44100", "-ac", "2",
                 "-af", "highpass=f=65,lowpass=f=5600,afade=t=in:st=0:d=0.6",
                 out_wav,
@@ -162,24 +163,49 @@ def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
     return False
 
 
+_PROVEN_CINEMA_PIANO_STRINGS = [
+    ("jamendo-606800", "01-2261117-Nargo-Fading Hope _ver 2_.mp3"),
+]
+
+
 def _fetch_bgm_internet_archive(theme, out_wav, work_dir):
+    """Fetch emotional mystery piano & orchestral strings CC music matching OMBIPzj8Jw4's clean cinema vibe."""
     mood_queries = {
-        "marvel_epic": "epic orchestral cinematic",
-        "dragon_fantasy": "dark cello fantasy orchestral",
-        "wizarding_magic": "magical orchestral strings",
-        "dune_scifi": "sci-fi ambient drone cinematic",
-        "monsterverse_titan": "epic dark brass percussion orchestral",
+        "marvel_epic": "cinematic emotional piano strings orchestral",
+        "dragon_fantasy": "dark cello piano fantasy orchestral",
+        "wizarding_magic": "magical emotional piano strings orchestral",
+        "dune_scifi": "cinematic ambient piano strings mystery",
+        "monsterverse_titan": "dark suspense piano cello orchestral",
         "batman_noir": "dark noir cello piano suspense",
-        "starwars_space": "epic space orchestra adventure",
-        "stranger_synth": "dark 80s synthwave suspense ambient",
-        "mystery_dark": "dark suspense mystery piano",
+        "starwars_space": "cinematic emotional orchestral strings piano",
+        "stranger_synth": "dark atmospheric mystery piano synth",
+        "mystery_dark": "emotional mystery piano strings cinematic",
     }
-    kw = mood_queries.get(theme, "cinematic orchestral mystery")
+    kw = mood_queries.get(theme, "emotional mystery piano strings cinematic")
+
+    def _download_and_prepare(ident, fname, start_ss="00:00:08"):
+        dl_url = f"https://archive.org/download/{ident}/{urllib.parse.quote(fname)}"
+        tmp_mp3 = os.path.join(work_dir, "ia_bgm.mp3")
+        ar = requests.get(dl_url, headers=HTTP_HEADERS, timeout=(4, 12))
+        if ar.status_code == 200 and len(ar.content) > 250_000:
+            with open(tmp_mp3, "wb") as fp:
+                fp.write(ar.content)
+            subprocess.run([
+                "ffmpeg", "-y", "-stream_loop", "1", "-ss", start_ss, "-t", "64", "-i", tmp_mp3,
+                "-vn", "-ar", "44100", "-ac", "2",
+                "-af", "highpass=f=65,lowpass=f=5400,afade=t=in:st=0:d=0.8",
+                out_wav
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=14)
+            if os.path.exists(out_wav) and os.path.getsize(out_wav) > 200000:
+                print(f"[BGM AUTO-IA] Loaded {ident}/{fname}", flush=True)
+                return True
+        return False
+
     try:
         r = requests.get(
             "https://archive.org/advancedsearch.php",
-            params={"q": f'mediatype:audio AND ({kw}) AND licenseurl:*creativecommons*', "fl[]": "identifier", "rows": 5, "output": "json"},
-            headers=HTTP_HEADERS, timeout=10,
+            params={"q": f'mediatype:audio AND ({kw}) AND licenseurl:*creativecommons*', "fl[]": "identifier", "rows": 6, "output": "json"},
+            headers=HTTP_HEADERS, timeout=(4, 8),
         )
         docs = r.json().get("response", {}).get("docs", []) if r.status_code == 200 else []
         random.shuffle(docs)
@@ -187,31 +213,31 @@ def _fetch_bgm_internet_archive(theme, out_wav, work_dir):
             ident = d.get("identifier")
             if not ident:
                 continue
-            fr = requests.get(f"https://archive.org/metadata/{ident}/files", headers=HTTP_HEADERS, timeout=5)
+            fr = requests.get(f"https://archive.org/metadata/{ident}/files", headers=HTTP_HEADERS, timeout=(4, 6))
             if fr.status_code != 200:
                 continue
             for fobj in fr.json().get("result", []):
                 fname = fobj.get("name", "")
                 fsize = int(fobj.get("size") or 0)
-                if fname.lower().endswith(".mp3") and 400_000 <= fsize <= 10_000_000:
-                    dl_url = f"https://archive.org/download/{ident}/{urllib.parse.quote(fname)}"
-                    tmp_mp3 = os.path.join(work_dir, "ia_bgm.mp3")
-                    ar = requests.get(dl_url, headers=HTTP_HEADERS, timeout=10)
-                    if ar.status_code == 200 and len(ar.content) > 300_000:
-                        with open(tmp_mp3, "wb") as fp:
-                            fp.write(ar.content)
-                        subprocess.run([
-                            "ffmpeg", "-y", "-ss", "00:00:12", "-t", "55", "-i", tmp_mp3,
-                            "-vn", "-ar", "44100", "-ac", "2",
-                            "-af", "highpass=f=65,lowpass=f=6200",
-                            out_wav
-                        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-                        if os.path.exists(out_wav) and os.path.getsize(out_wav) > 200000:
-                            print(f"[BGM AUTO-IA] Loaded {ident}/{fname}", flush=True)
-                            return True
+                low_fn = fname.lower()
+                if not low_fn.endswith(".mp3") or not (400_000 <= fsize <= 10_000_000):
+                    continue
+                if any(bad in low_fn for bad in ("vocal", "metal", "rock", "rap", "speech", "podcast", "drums", "techno")):
+                    continue
+                if _download_and_prepare(ident, fname, start_ss="00:00:10"):
+                    return True
     except Exception as e:
-        print(f"[BGM IA SKIP] {e}", flush=True)
+        print(f"[BGM IA SEARCH SKIP] {e}", flush=True)
+
+    # Proven fast fallback: the exact OMBIPzj8Jw4 emotional piano + strings track
+    for ident, fname in _PROVEN_CINEMA_PIANO_STRINGS:
+        try:
+            if _download_and_prepare(ident, fname, start_ss="00:00:12"):
+                return True
+        except Exception as e:
+            print(f"[BGM IA FALLBACK SKIP] {ident}: {e}", flush=True)
     return False
+
 
 
 def _synth_smooth_cinematic_pad(out_wav, theme="mystery_dark", sr=44100):

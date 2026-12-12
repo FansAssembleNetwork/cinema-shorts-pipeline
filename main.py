@@ -154,7 +154,7 @@ def health():
     return jsonify({
         "status": "ok",
         "version": "v17.3",
-        "giphy_api": "disabled_v18", "ai_flux": "flux2_klein_safe_plus_schnell8_v18_4", "bgm_engine": "itunes_ost_plus_cc",
+        "giphy_api": "disabled_v18", "ai_flux": "non_human_macro_flux2_plus_real_cast_v18_5", "bgm_engine": "itunes_ost_plus_cc",
         "apple_previews": "enabled",
         "gcs_vault_bucket": GCS_CLIP_BUCKET or "unset",
         "gcs_vault_clips": len(vault.get("blobs") or []),

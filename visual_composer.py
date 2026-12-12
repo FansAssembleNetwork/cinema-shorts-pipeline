@@ -354,14 +354,14 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
 
     char_hits = []
     for kws, spec in _CHARACTER_VISUAL_BIBLE:
-        if any(k in beat_low for k in kws):
+        if any(re.search(rf"\b{re.escape(k)}\b", beat_low) for k in kws):
             char_hits.append(spec)
             if len(char_hits) >= 2:
                 break
 
     world_spec = "IMAX 65mm anamorphic cinema still, f/1.4 ultra-shallow bokeh, crisp tactile textures, dramatic rim lighting, deep moody shadow falloff"
     for kws, spec in _WORLD_CINEMA_BIBLE:
-        if any(k in world_low for k in kws):
+        if any(re.search(rf"\b{re.escape(k)}\b", world_low) for k in kws):
             world_spec = spec
             break
 
@@ -371,7 +371,7 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
     parts.append(f"Camera & lighting: {world_spec}.")
     parts.append(
         "Dynamic tight close-up or dramatic angled vertical 9:16 composition filling the entire frame (NOT a stiff centered standing portrait). "
-        "Photorealistic live-action film grain. STRICTLY NO text, NO words, NO logos, NO watermarks, NO comic style, NO poster collage, NO split screen."
+        "Photorealistic live-action film grain. STRICTLY NO text, NO words, NO logos, NO watermarks, NO comic style, NO poster collage, NO split screen, NO generic unmasked human faces, focus on iconic props, masks, creatures, or dramatic environments."
     )
     return " ".join(parts)[:1850]
 
@@ -477,81 +477,172 @@ def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None, is_explicit
 
 
 _UNRELEASED_TMDB_RE = re.compile(
-    r"\b(doomsday|secret wars|dune[:\s]+(?:part\s*three|messiah)|batman\s+part\s*ii|batman\s*2|"
-    r"hunt for gollum|harry potter\s*\(?hbo|house of the dragon\s*season\s*3)\b",
+    r"\b(doomsday|secret wars|open world|supernova|boiling point|brand new day|beyond the spider-verse|"
+    r"dune[:\s]+(?:part\s*three|messiah)|batman\s+part\s*ii|batman\s*2|shrek\s*5|incredibles\s*3|"
+    r"frozen\s*3|coco\s*2|avatar\s*[45]|black panther\s*iii|starfighter|man of tomorrow|"
+    r"hunt for gollum|harry potter\s*\(?hbo|house of the dragon\s*season\s*[34])\b",
     flags=re.IGNORECASE,
 )
 
-def _fetch_tmdb_assets_for_entity(entity_title):
-    """Fetch real scene stills: TV episode stills FIRST (never posters), skipping unreleased titles."""
-    if not TMDB_API_KEY or not entity_title or _UNRELEASED_TMDB_RE.search(entity_title):
-        return {"stills": [], "yt_keys": []}
-    stills, yt_keys, seen = [], [], set()
-    try:
-        r = requests.get(
-            "https://api.themoviedb.org/3/search/multi",
-            params={"api_key": TMDB_API_KEY, "query": entity_title, "include_adult": "false"},
-            timeout=(4, 6),
-        )
-        if r.status_code != 200:
-            return {"stills": [], "yt_keys": []}
-        for item in r.json().get("results", [])[:2]:
-            mtype, mid = item.get("media_type"), item.get("id")
-            if mtype not in ("movie", "tv") or not mid:
-                continue
+_FRANCHISE_RELEASED_PARENTS = [
+    (("jumanji",), ["Jumanji: Welcome to the Jungle", "Jumanji: The Next Level"]),
+    (("godzilla", "kong", "supernova", "monsterverse"), ["Godzilla x Kong: The New Empire", "Godzilla vs. Kong"]),
+    (("doomsday", "secret wars", "doctor doom"), ["Avengers: Endgame", "Doctor Strange in the Multiverse of Madness", "Deadpool & Wolverine"]),
+    (("brand new day", "spider-man", "spiderman", "venom"), ["Spider-Man: No Way Home", "Venom: The Last Dance"]),
+    (("dune", "arrakis", "atreides"), ["Dune: Part Two", "Dune"]),
+    (("harry potter", "hogwarts", "wizarding"), ["Harry Potter and the Deathly Hallows: Part 2", "Harry Potter and the Goblet of Fire"]),
+    (("batman", "gotham"), ["The Batman"]),
+    (("superman", "man of tomorrow"), ["Superman", "Man of Steel"]),
+    (("star wars", "starfighter"), ["Star Wars: The Rise of Skywalker", "The Mandalorian"]),
+    (("house of the dragon", "targaryen"), ["House of the Dragon"]),
+    (("stranger things", "hawkins", "vecna"), ["Stranger Things"]),
+    (("lord of the rings", "gollum"), ["The Lord of the Rings: The Return of the King"]),
+    (("ice age", "boiling point"), ["Ice Age: Dawn of the Dinosaurs", "Ice Age"]),
+    (("shrek",), ["Shrek 2", "Shrek"]),
+    (("avatar",), ["Avatar: The Way of Water", "Avatar"]),
+    (("incredibles",), ["Incredibles 2", "The Incredibles"]),
+    (("spider-verse", "miles morales"), ["Spider-Man: Across the Spider-Verse"]),
+    (("x-men", "wolverine", "deadpool"), ["Deadpool & Wolverine", "X-Men: Days of Future Past"]),
+]
 
-            # For TV shows (WandaVision, Loki, Stranger Things, etc.), prioritize real episode stills FIRST (never promo posters!)
-            if mtype == "tv":
-                for season_num in (2, 1):
-                    sr = requests.get(f"https://api.themoviedb.org/3/tv/{mid}/season/{season_num}", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
-                    if sr.status_code == 200:
-                        for ep in sr.json().get("episodes", [])[:12]:
-                            sp = ep.get("still_path")
-                            if sp:
-                                u = f"https://image.tmdb.org/t/p/original{sp}"
+
+def _resolve_released_tmdb_queries(entity_title):
+    """Map unreleased sequels to their released franchise movies automatically (future-proof for new movies)."""
+    ent = (entity_title or "").strip()
+    if not ent:
+        return []
+    low = ent.lower()
+    queries = []
+    if not _UNRELEASED_TMDB_RE.search(ent):
+        queries.append(ent)
+    for kws, parents in _FRANCHISE_RELEASED_PARENTS:
+        if any(re.search(rf"\b{re.escape(k)}\b", low) for k in kws):
+            for p in parents:
+                if p not in queries:
+                    queries.append(p)
+            break
+    # Future-proof generic root fallback for any brand-new franchise sequel (e.g. "MovieName: New Subtitle")
+    if not queries:
+        root = re.split(r"[:\(\-–]", ent)[0].strip()
+        root = re.sub(r"\b(part\s*[2345ii]+|season\s*\d+|\d+)$", "", root, flags=re.IGNORECASE).strip()
+        if root and len(root) >= 3:
+            queries.append(root)
+    return queries[:2]
+
+
+def _fetch_tmdb_assets_for_entity(entity_title):
+    """Fetch crisp original-res movie/TV scene stills + top-4 lead cast tagged stills across the franchise."""
+    if not TMDB_API_KEY or not entity_title:
+        return {"stills": [], "yt_keys": []}
+
+    search_queries = _resolve_released_tmdb_queries(entity_title)
+    if not search_queries:
+        return {"stills": [], "yt_keys": []}
+
+    stills, cast_stills, trailer_stills, yt_keys, seen = [], [], [], [], set()
+    visited_ids = set()
+
+    for q_title in search_queries:
+        try:
+            r = requests.get(
+                "https://api.themoviedb.org/3/search/multi",
+                params={"api_key": TMDB_API_KEY, "query": q_title, "include_adult": "false"},
+                timeout=(4, 6),
+            )
+            if r.status_code != 200:
+                continue
+            for item in r.json().get("results", [])[:2]:
+                mtype, mid = item.get("media_type"), item.get("id")
+                if mtype not in ("movie", "tv") or not mid or (mtype, mid) in visited_ids:
+                    continue
+                visited_ids.add((mtype, mid))
+
+                # 1. TV episode stills FIRST (authentic in-show character scenes, never posters)
+                if mtype == "tv":
+                    for season_num in (2, 1):
+                        sr = requests.get(f"https://api.themoviedb.org/3/tv/{mid}/season/{season_num}", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
+                        if sr.status_code == 200:
+                            for ep in sr.json().get("episodes", [])[:12]:
+                                sp = ep.get("still_path")
+                                if sp:
+                                    u = f"https://image.tmdb.org/t/p/original{sp}"
+                                    if u not in seen:
+                                        seen.add(u)
+                                        stills.append(u)
+
+                # 2. Clean textless movie/TV backdrops (DO NOT drop top 8 — those hold the iconic main cast stills; Vision blocks posters!)
+                ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
+                if ir.status_code == 200:
+                    clean_bds = [
+                        b for b in ir.json().get("backdrops", [])[:35]
+                        if b.get("iso_639_1") is None and b.get("file_path") and float(b.get("aspect_ratio") or 1.77) >= 1.50
+                    ]
+                    for b in clean_bds[:18]:
+                        u = f"https://image.tmdb.org/t/p/original{b['file_path']}"
+                        if u not in seen:
+                            seen.add(u)
+                            stills.append(u)
+
+                # 3. Top-4 billed lead cast tagged movie stills (ensures all main stars appear in full-page stills!)
+                try:
+                    cr = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/credits", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
+                    if cr.status_code == 200:
+                        for actor in (cr.json().get("cast") or [])[:4]:
+                            pid = actor.get("id")
+                            if not pid:
+                                continue
+                            tr = requests.get(f"https://api.themoviedb.org/3/person/{pid}/tagged_images", params={"api_key": TMDB_API_KEY}, timeout=(4, 5))
+                            if tr.status_code != 200:
+                                continue
+                            added_for_actor = 0
+                            for tg in tr.json().get("results", []):
+                                media = tg.get("media") or {}
+                                if media.get("id") != mid:
+                                    continue
+                                fp = tg.get("file_path")
+                                if not fp or tg.get("iso_639_1") is not None:
+                                    continue
+                                if (tg.get("width") or 0) < 780:
+                                    continue
+                                u = f"https://image.tmdb.org/t/p/original{fp}"
                                 if u not in seen:
                                     seen.add(u)
-                                    stills.append(u)
+                                    cast_stills.append(u)
+                                    added_for_actor += 1
+                                    if added_for_actor >= 2:
+                                        break
+                except Exception:
+                    pass
 
-            ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
-            if ir.status_code == 200:
-                clean_bds = [
-                    b for b in ir.json().get("backdrops", [])[:30]
-                    if b.get("iso_639_1") is None and b.get("file_path") and float(b.get("aspect_ratio") or 1.77) >= 1.70
-                ]
-                # Skip top 6 highest-voted backdrops on movies with deep galleries (usually floating-head posters/key art)
-                if len(clean_bds) > 16:
-                    clean_bds = clean_bds[8:]
-                elif len(clean_bds) > 12:
-                    clean_bds = clean_bds[6:]
-                elif len(clean_bds) > 6:
-                    clean_bds = clean_bds[3:]
-                elif len(clean_bds) > 4:
-                    clean_bds = clean_bds[2:]
-                for b in clean_bds[:14]:
-                    u = f"https://image.tmdb.org/t/p/original{b['file_path']}"
-                    if u not in seen:
-                        seen.add(u)
-                        stills.append(u)
-
-            vr = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/videos", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
-            if vr.status_code == 200:
-                tr_added = 0
-                for v in vr.json().get("results", []):
-                    if v.get("site") == "YouTube" and v.get("key") and v.get("type") in ("Clip", "Trailer", "Teaser"):
-                        yt_keys.append(v["key"])
-                        if tr_added < 3:
-                            tu = f"https://i.ytimg.com/vi/{v['key']}/maxresdefault.jpg"
-                            if tu not in seen:
-                                seen.add(tu)
-                                stills.append(tu)
-                                tr_added += 1
-
-            if len(stills) >= 12:
+                # 4. Official trailer HD frames as secondary candidates
+                vr = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/videos", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
+                if vr.status_code == 200:
+                    tr_added = 0
+                    for v in vr.json().get("results", []):
+                        if v.get("site") == "YouTube" and v.get("key") and v.get("type") in ("Clip", "Trailer", "Teaser"):
+                            yt_keys.append(v["key"])
+                            if tr_added < 2:
+                                tu = f"https://i.ytimg.com/vi/{v['key']}/maxresdefault.jpg"
+                                if tu not in seen:
+                                    seen.add(tu)
+                                    trailer_stills.append(tu)
+                                    tr_added += 1
                 break
-    except Exception as e:
-        print(f"[TMDB ASSETS ERR] {entity_title}: {e}", flush=True)
-    return {"stills": stills[:16], "yt_keys": yt_keys[:2]}
+        except Exception as e:
+            print(f"[TMDB FETCH WARN] {q_title}: {e}", flush=True)
+
+    # Interleave main backdrops & lead-cast stills so every star gets represented early
+    merged = []
+    max_len = max(len(stills), len(cast_stills))
+    for i in range(max_len):
+        if i < len(stills):
+            merged.append(stills[i])
+        if i < len(cast_stills):
+            merged.append(cast_stills[i])
+    merged.extend(trailer_stills)
+    print(f"[TMDB POOL] '{entity_title}' -> queries={search_queries} backdrops={len(stills)} cast_stills={len(cast_stills)} trailers={len(trailer_stills)}", flush=True)
+    return {"stills": merged[:32], "yt_keys": yt_keys}
+
 
 
 _YT_REJECT_RE = re.compile(
@@ -616,7 +707,7 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
             f"Pick the ONE image index that is a CLEAN, unedited movie/TV scene frame matching the narration. "
             f"STRICTLY REJECT (give score <= 2): any YouTube host or commentator speaking to camera in a room/in front of shelves, "
             f"split-screen or side-by-side comparison frames, large channel watermarks or burned-in subtitles, "
-            f"promotional cast posters, floating-head collages, movie/trailer title cards, YouTube thumbnail text overlays, burned-in captions or studio logos, cartoon stickers, blank/black frames, or ANY image showing a different character or unrelated scene than the narration. ONLY score 8-10 if the image clearly and accurately depicts the exact character, creature, prop, or location mentioned in the narration. "
+            f"promotional cast posters, floating-head collages, movie/trailer title cards, YouTube thumbnail text overlays, burned-in captions or studio logos, cartoon stickers, blank/black frames, or ANY image showing a different character or unrelated scene than the narration. Score 6-10 if the image is a genuine live-action movie/series scene showing the recognizable franchise cast, character, or setting that fits the narration (NO posters, NO floating-head collages, NO title text/logos, NO unrelated movies). "
             f"Return STRICT JSON: {{\"best_index\": 0, \"score\": 1-10}}."
         )
     })
@@ -1028,126 +1119,177 @@ def _extract_gcs_vault_clip(beat, resolved_ent, dur, out_mp4, work_dir, idx, cla
     return None, None, None
 
 
+_NON_HUMAN_VISUAL_RE = re.compile(
+    r"\b(console|cartridge|board game|map|portal|rift|vial|symbiote|ooze|mask|helmet|armor|gauntlet|claw|claws|"
+    r"wand|castle|hogwarts|fortress|citadel|space|galaxy|timeline|universe|multiverse|planet|desert|jungle|"
+    r"godzilla|kong|spacegodzilla|titan|kaiju|sandworm|dragon|creature|monster|crystal|meteor|artifact|relic|"
+    r"logo|door|corridor|hallway|storm|sky|city|skyline|starship|spaceship|lightsaber|shield|hammer|ring|book|diary)\b",
+    flags=re.IGNORECASE,
+)
+
+_HUMAN_CHARACTER_RE = re.compile(
+    r"\b(dwayne|johnson|rock|kevin hart|jack black|karen gillan|bravestone|ruby|roundhouse|oberon|finbar|"
+    r"player|players|avatar|avatars|cast|character|characters|actor|actors|hero|heroes|team|squad|friends|"
+    r"man|woman|boy|girl|person|people|face|faces|eyes|crowd|group|students|wizard|wizards|"
+    r"harry potter|hermione|ron|dumbledore|snape|voldemort|paul atreides|chani|stilgar|fremen|"
+    r"doctor strange|stephen strange|clea|wanda|scarlet witch|loki|thor|tony stark|peter parker|wolverine|logan|"
+    r"bruce wayne|clark kent|rhaenyra|daemon|aemond|eleven|hopper|luke|anakin|grogu|mandalorian)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_human_character_beat(beat, idx=-1):
+    """Return True if this beat should use REAL movie/cast stills instead of AI (0% AI human faces)."""
+    if idx == 0:
+        return True  # Beat 0 (0-3s hook) ALWAYS shows recognizable real movie/cast visuals
+    vmode = (beat.get("visual_mode") or "").lower()
+    blob = f"{beat.get('expected_subject', '')} {beat.get('ai_scene_prompt', '')} {beat.get('narration', '')}"
+    has_human = bool(_HUMAN_CHARACTER_RE.search(blob))
+    is_pure_non_human = bool(_NON_HUMAN_VISUAL_RE.search(blob)) and not has_human
+    if vmode == "real_scene":
+        return True
+    if has_human and not is_pure_non_human:
+        return True
+    return False
+
+
+def _still_media_key(u):
+    if "ytimg.com" in u:
+        parts = u.rstrip("/").split("/")
+        return f"tmdb:{parts[-2]}_{parts[-1]}" if len(parts) >= 2 else f"tmdb:{os.path.basename(u)}"
+    return f"tmdb:{os.path.basename(u)}"
+
+
 def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state):
-    vmode = (beat.get("visual_mode") or "ai_scene").lower()
+    vmode = (beat.get("visual_mode") or "real_scene").lower()
     entity = (beat.get("beat_tmdb_title") or "").strip()
     expected = (beat.get("expected_subject") or beat.get("narration") or "").strip()
+    narration = (beat.get("narration") or "").strip()
     ai_prompt = (beat.get("ai_scene_prompt") or beat.get("image_prompt") or expected).strip()
     out_jpg = os.path.join(work_dir, f"beat_{idx:02d}.jpg")
     last_idx = state.get("last_idx", -1)
+    is_human = _is_human_character_beat(beat, idx=idx)
 
-    if vmode == "real_scene" and idx != last_idx:
-        assets = entity_cache.get(entity) or {"stills": [], "yt_keys": []}
-        resolved_ent = entity
-        if not assets.get("stills") and state.get("fallback_entity"):
-            assets = entity_cache.get(state["fallback_entity"]) or assets
-            resolved_ent = state["fallback_entity"]
-
-        if idx < last_idx and state.get("vault_clips_left", 0) > 0:
-            vault_mp4 = os.path.join(work_dir, f"vault_clip_{idx:02d}.mp4")
-            v_path, v_key, v_blob = _extract_gcs_vault_clip(
-                beat, resolved_ent, dur, vault_mp4, work_dir, idx, claim_fn, state
-            )
-            if v_path:
-                return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
-
-        if idx < last_idx and state.get("auto_clips_left", 0) > 0:
-            apple_mp4 = os.path.join(work_dir, f"apple_clip_{idx:02d}.mp4")
-            a_path, a_key = _extract_apple_preview_clip(
-                resolved_ent, expected, beat.get("narration", ""), dur, apple_mp4, work_dir, idx, claim_fn, state
-            )
-            if a_path:
-                return idx, a_path, True, f"real_apple_clip:{resolved_ent}", a_key
-
-            giphy_mp4 = os.path.join(work_dir, f"giphy_clip_{idx:02d}.mp4")
-            g_path, g_key = _extract_giphy_studio_clip(
-                resolved_ent, expected, beat.get("narration", ""), dur, giphy_mp4, work_dir, idx, claim_fn, state
-            )
-            if g_path:
-                return idx, g_path, True, f"real_giphy_clip:{resolved_ent}", g_key
-
-        stills = assets.get("stills", [])
-        unused_stills = [u for u in stills if claim_fn(f"tmdb:{os.path.basename(u)}", dry_run=True)]
-        # Beat 0 (0-3s hook): never use static TMDB backdrops when FLUX AI is available
-        if unused_stills and (idx > 0 or state.get("cf_blocked")):
-            cand_items = []
-            for c_i, u in enumerate(unused_stills[:3]):
-                try:
-                    r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
-                    if r.status_code == 200 and len(r.content) > 15000:
-                        cp = os.path.join(work_dir, f"tmdb_cand_{idx:02d}_{c_i}.jpg")
-                        if _frame_image_9x16(r.content, cp):
-                            cand_items.append((f"tmdb:{os.path.basename(u)}", cp))
-                except Exception:
-                    continue
-            if cand_items:
-                best_i = None
-                if not state["vision_blocked"]:
-                    best_i = _vision_pick_best_image([cp for _, cp in cand_items], expected, beat.get("narration", ""), state, min_score=8)
-                if best_i is None and state["vision_blocked"] and state.get("cf_quota_hit"):
-                    best_i = 0
-                if best_i is not None:
-                    chosen_key, chosen_cp = cand_items[best_i]
-                    if claim_fn(chosen_key, dry_run=False):
-                        os.replace(chosen_cp, out_jpg)
-                        return idx, out_jpg, False, f"real_tmdb_still:{resolved_ent}", chosen_key
-
-    ai_tag = _generate_ai_scene(ai_prompt, out_jpg, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
-    if ai_tag:
-        tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_dynamic"
-        return idx, out_jpg, False, tag, None
-
-    # STRICT zero-cross-movie fallback: ONLY try this beat's own entity or the topic's released anchor
+    # Collect ordered candidate real movie/cast stills from this beat's entity + topic fallback entity
     cand_entities = []
     for ent_name in (entity, state.get("fallback_entity", "")):
         if ent_name and ent_name not in cand_entities:
             cand_entities.append(ent_name)
 
-    for ent_name in cand_entities:
-        unused = [
-            u for u in (entity_cache.get(ent_name) or {}).get("stills", [])
-            if claim_fn(f"tmdb:{os.path.basename(u)}", dry_run=True)
-        ]
-        if not unused:
-            continue
-        cands = []
-        for c_i, u in enumerate(unused[:3]):
+    def _gather_unused_stills():
+        pool, seen_u = [], set()
+        for ent_name in cand_entities:
+            for u in (entity_cache.get(ent_name) or {}).get("stills", []):
+                if u in seen_u:
+                    continue
+                if claim_fn(_still_media_key(u), dry_run=True):
+                    seen_u.add(u)
+                    pool.append((ent_name, u))
+        return pool
+
+    def _try_real_stills(min_vis_score=6, batch_size=5, offset=0):
+        unused = _gather_unused_stills()
+        batch = unused[offset:offset + batch_size]
+        if not batch:
+            return None
+        cand_items = []
+        for c_i, (ent_name, u) in enumerate(batch):
             try:
-                r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
-                if r.status_code == 200 and len(r.content) > 15000:
-                    cp = os.path.join(work_dir, f"cap_cand_{idx:02d}_{c_i}.jpg")
+                r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 7))
+                if r.status_code == 200 and len(r.content) > 18000:
+                    cp = os.path.join(work_dir, f"tmdb_cand_{idx:02d}_{offset}_{c_i}.jpg")
                     if _frame_image_9x16(r.content, cp):
-                        cands.append((f"tmdb:{os.path.basename(u)}", cp))
+                        cand_items.append((ent_name, _still_media_key(u), cp))
             except Exception:
                 continue
-        if not cands:
-            continue
-        pick = None
+        if not cand_items:
+            return None
+        best_i = None
         if not state["vision_blocked"]:
-            pick = _vision_pick_best_image([cp for _, cp in cands], expected, beat.get("narration", ""), state, min_score=5)
-        if pick is None:
-            pick = 0
-        chosen_k, chosen_cp = cands[pick]
-        if claim_fn(chosen_k, dry_run=False):
-            os.replace(chosen_cp, out_jpg)
-            return idx, out_jpg, False, f"real_tmdb_budget_cap:{ent_name}", chosen_k
+            best_i = _vision_pick_best_image(
+                [cp for _, _, cp in cand_items], expected, narration, state, min_score=min_vis_score
+            )
+        if best_i is None and state["vision_blocked"]:
+            best_i = 0
+        if best_i is not None:
+            chosen_ent, chosen_key, chosen_cp = cand_items[best_i]
+            if claim_fn(chosen_key, dry_run=False):
+                os.replace(chosen_cp, out_jpg)
+                return idx, out_jpg, False, f"real_tmdb_still:{chosen_ent}", chosen_key
+        return None
 
-    for ent_name in cand_entities:
-        stills_list = (entity_cache.get(ent_name) or {}).get("stills", [])
-        if stills_list:
-            u = stills_list[idx % len(stills_list)]
-            try:
-                r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
-                if r.status_code == 200 and len(r.content) > 15000 and _frame_image_9x16(r.content, out_jpg):
-                    return idx, out_jpg, False, f"real_tmdb_reuse:{ent_name}", None
-            except Exception:
-                continue
+    # 1. REAL MOVIE/CAST STILLS FIRST for Beat 0 + ALL human-character / real_scene beats
+    if is_human or vmode == "real_scene":
+        # Optional GCS Clip Vault (if user manually drops a mega-hype trailer mp4 into GCS)
+        if idx < last_idx and state.get("vault_clips_left", 0) > 0 and cand_entities:
+            vault_mp4 = os.path.join(work_dir, f"vault_clip_{idx:02d}.mp4")
+            v_path, v_key, v_blob = _extract_gcs_vault_clip(
+                beat, cand_entities[0], dur, vault_mp4, work_dir, idx, claim_fn, state
+            )
+            if v_path:
+                return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
-    raise RuntimeError(
-        f"No visual available on beat {idx} (entity={entity!r}, fallback={state.get('fallback_entity')!r}, "
-        f"cf_blocked={state.get('cf_blocked')}, hook_ai_left={state.get('hook_ai_left')}, "
-        f"body_ai_left={state.get('body_ai_left')}, outro_ai_left={state.get('outro_ai_left')})."
-    )
+        hit = _try_real_stills(min_vis_score=6, batch_size=5, offset=0)
+        if hit:
+            return hit
+
+        # Second scan across deeper cast/franchise stills BEFORE ever giving up on real human imagery
+        if is_human:
+            hit2 = _try_real_stills(min_vis_score=5, batch_size=5, offset=5)
+            if hit2:
+                return hit2
+
+            # Still no Vision match -> pick a clean unused franchise/cast still rather than drawing a fake AI human!
+            unused_any = _gather_unused_stills()
+            for ent_name, u in unused_any[:6]:
+                if "ytimg.com" in u:
+                    continue  # Never blindly pick an unverified trailer thumbnail (might have title text)
+                try:
+                    r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 7))
+                    if r.status_code == 200 and len(r.content) > 20000 and _frame_image_9x16(r.content, out_jpg):
+                        mkey = _still_media_key(u)
+                        if claim_fn(mkey, dry_run=False):
+                            return idx, out_jpg, False, f"real_tmdb_cast:{ent_name}", mkey
+                except Exception:
+                    continue
+
+    # 2. MACRO-CINEMATIC FLUX.2 AI (strictly non-human props, portals, masks, monsters, environments)
+    safe_ai_prompt = ai_prompt
+    if is_human:
+        # Safety net if a brand-new movie has ZERO TMDB stills: keep AI purely non-human (prop/environment only)
+        safe_ai_prompt = (
+            f"Macro cinematic close-up of the iconic object, magical artifact, or atmospheric movie setting from: "
+            f"{expected}. STRICTLY NO people, NO human faces, NO actors, purely environment and glowing prop details."
+        )
+
+    ai_tag = _generate_ai_scene(safe_ai_prompt, out_jpg, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
+    if ai_tag:
+        tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_nonhuman_fallback"
+        return idx, out_jpg, False, tag, None
+
+    # 3. Last-resort unused real TMDB still (never repeats within same Short unless pool totally empty)
+    sess_tmdb = state.setdefault("session_tmdb_used", set())
+    for allow_dup in (False, True):
+        for ent_name in cand_entities:
+            for u in (entity_cache.get(ent_name) or {}).get("stills", []):
+                if "ytimg.com" in u:
+                    continue
+                ukey = _still_media_key(u)
+                if not allow_dup and ukey in sess_tmdb:
+                    continue
+                try:
+                    r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
+                    if r.status_code == 200 and len(r.content) > 15000 and _frame_image_9x16(r.content, out_jpg):
+                        sess_tmdb.add(ukey)
+                        return idx, out_jpg, False, f"real_tmdb_reuse:{ent_name}", ukey
+                except Exception:
+                    continue
+
+    # Emergency matte card so render never crashes
+    from PIL import Image
+    Image.new("RGB", (VIDEO_W, VIDEO_H), (12, 14, 22)).save(out_jpg, "JPEG", quality=90)
+    return idx, out_jpg, False, "fallback_matte", None
+
 
 
 def _clean_tok(w):
@@ -1490,13 +1632,13 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     last_idx = len(beats) - 1
 
     if beats:
-        beats[-1]["visual_mode"] = "ai_scene"
+        beats[0]["visual_mode"] = "real_scene"  # Beat 0 hook: recognizable real cast/movie frame
 
-    min_ai = min(5, max(2, math.ceil(len(beats) * 0.40)))
-    ai_indices = [i for i, b in enumerate(beats) if (b.get("visual_mode") or "").lower() == "ai_scene"]
+    min_ai = min(3, max(2, math.ceil(len(beats) * 0.25)))
+    ai_indices = [i for i, b in enumerate(beats) if i > 0 and (b.get("visual_mode") or "").lower() == "ai_scene" and not _is_human_character_beat(b, idx=i)]
     if len(ai_indices) < min_ai:
-        for i in reversed(range(len(beats))):
-            if i not in ai_indices and len(ai_indices) < min_ai:
+        for i in reversed(range(1, len(beats))):
+            if i not in ai_indices and len(ai_indices) < min_ai and not _is_human_character_beat(beats[i], idx=i):
                 beats[i]["visual_mode"] = "ai_scene"
                 ai_indices.append(i)
 
