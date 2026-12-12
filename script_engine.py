@@ -58,15 +58,15 @@ def _validate_script_quality(script):
     if not isinstance(script, dict):
         return False, "Output is not a JSON object"
     beats = script.get("beats") or []
-    if len(beats) < 9 or len(beats) > 10:
-        return False, f"Got {len(beats)} beats (need 8-10 so video runs 42-46 seconds at high-retention pace)"
+    if len(beats) < 8 or len(beats) > 11:
+        return False, f"Got {len(beats)} beats (need 8-11 for a punchy 40-49s Short)"
 
     narration_lines = [(b.get("narration") or "").strip() for b in beats]
     full_text = " ".join(narration_lines).lower()
     total_words = sum(len(ln.split()) for ln in narration_lines)
 
-    if total_words < 96 or total_words > 118:
-        return False, f"Word count {total_words} out of range (need 92-112 words for a punchy 42-46s Short)"
+    if total_words < 84 or total_words > 128:
+        return False, f"Word count {total_words} out of range (need 84-128 words for a punchy 40-49s Short)"
 
     short_beats = sum(1 for ln in narration_lines if len(ln.split()) < 7)
     if short_beats > 2:
@@ -90,9 +90,7 @@ def _validate_script_quality(script):
     if found_cliches:
         return False, f"Contains stiff or cliche phrases: {', '.join(found_cliches)}"
 
-    first_line = narration_lines[0].lower()
-    if any(first_line.startswith(p) for p in ("everyone missed", "most fans missed", "did you notice that everyone")):
-        return False, "Beat 0 uses recycled 'Everyone missed' opener; open with a fresh, specific curiosity-gap question"
+
     if "doctor doomsday" in full_text or "doctor doomsday" in str(script.get("title", "")).lower():
         return False, "Title or narration wrote 'Doctor Doomsday' instead of 'Doctor Doom' / 'Avengers: Doomsday'"
 
@@ -108,16 +106,16 @@ def _score_script_candidate(script):
         return -1
     words = sum(len((b.get("narration") or "").split()) for b in beats)
     score = 0
-    if 8 <= n <= 10:
+    if 8 <= n <= 11:
         score += 110
-    elif 7 <= n <= 11:
+    elif 7 <= n <= 12:
         score += 95
     else:
         score += n * 5
-    if 92 <= words <= 114:
+    if 88 <= words <= 120:
         score += 55
-    elif 84 <= words <= 122:
-        score += 30
+    elif 78 <= words <= 132:
+        score += 35
     last_line = (beats[-1].get("narration") or "").lower()
     if any(k in last_line for k in ("like", "subscribe", "comment", "guess")):
         score += 30
@@ -314,7 +312,7 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
     if best_candidate and len(best_candidate.get("beats") or []) >= 9:
         print(f"[SCRIPT BEST FALLBACK] Using highest-scoring valid-length draft (score={best_score}, beats={len(best_candidate['beats'])})", flush=True)
         return best_candidate
-    raise RuntimeError("All LLM providers failed to produce a 10+ beat script -> " + " | ".join(tried_errors))
+    raise RuntimeError("All LLM providers failed to produce a 8+ beat script -> " + " | ".join(tried_errors))
 
 
 def generate_validated_script(topic_packet, cfg, past_entries):
