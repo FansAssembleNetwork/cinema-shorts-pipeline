@@ -435,6 +435,13 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None):
 def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None, is_explicit_ai=True):
     return _call_cf_flux_v18_1(prompt_text, out_jpg, state=state)
 
+
+_UNRELEASED_TMDB_RE = re.compile(
+    r"\b(doomsday|secret wars|dune[:\s]+(?:part\s*three|messiah)|batman\s+part\s*ii|batman\s*2|"
+    r"hunt for gollum|harry potter\s*\(?hbo|house of the dragon\s*season\s*3)\b",
+    flags=re.IGNORECASE,
+)
+
 def _fetch_tmdb_assets_for_entity(entity_title):
     """Fetch real scene stills: TV episode stills FIRST (never posters), skipping unreleased titles."""
     if not TMDB_API_KEY or not entity_title or _UNRELEASED_TMDB_RE.search(entity_title):

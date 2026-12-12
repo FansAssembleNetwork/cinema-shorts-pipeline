@@ -45,13 +45,38 @@ _BGM_REJECT_RE = re.compile(
 
 def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
     """Fetch official movie/series instrumental soundtrack preview via Apple iTunes Search API (0 keys, never expires)."""
+    print(f"[BGM MODE] music_mode={music_mode!r} query={base_query!r}", flush=True)
     if (music_mode or "").upper() != "ICONIC_OST":
         return False
     q_base = re.sub(r"[^A-Za-z0-9\s:&'-]+", " ", (base_query or "").strip()).strip()
     if not q_base:
         return False
 
-    queries = [f"{q_base} original motion picture soundtrack", f"{q_base} soundtrack", f"{q_base} theme"]
+    # Map unreleased sequels/spin-offs to their released franchise soundtracks on Apple iTunes
+    franchise_roots = [
+        (("godzilla", "kong", "supernova", "monsterverse"), "Godzilla x Kong"),
+        (("dune", "arrakis", "atreides"), "Dune Hans Zimmer"),
+        (("avengers", "doomsday", "secret wars", "doctor doom"), "Avengers Alan Silvestri"),
+        (("spider-man", "spiderman", "brand new day", "venom"), "Spider-Man Michael Giacchino"),
+        (("harry potter", "hogwarts", "wizarding"), "Harry Potter John Williams"),
+        (("batman", "gotham"), "The Batman Michael Giacchino"),
+        (("superman", "man of tomorrow"), "Superman Hans Zimmer"),
+        (("star wars", "starfighter", "mandalorian"), "Star Wars John Williams"),
+        (("house of the dragon", "game of thrones", "targaryen", "dunk"), "House of the Dragon Ramin Djawadi"),
+        (("stranger things", "hawkins"), "Stranger Things Kyle Dixon"),
+        (("lord of the rings", "gollum"), "Lord of the Rings Howard Shore"),
+        (("avatar",), "Avatar James Horner"),
+        (("deadpool", "wolverine"), "Deadpool Wolverine"),
+        (("loki",), "Loki Natalie Holt"),
+    ]
+    q_low = q_base.lower()
+    root_q = next((fq for kws, fq in franchise_roots if any(k in q_low for k in kws)), "")
+
+    queries = [f"{q_base} original motion picture soundtrack", f"{q_base} soundtrack"]
+    if root_q and root_q.lower() not in q_low:
+        queries.extend([f"{root_q} original motion picture soundtrack", f"{root_q} soundtrack"])
+    else:
+        queries.append(f"{q_base} theme")
     best_url, best_score, best_label = None, -1, ""
 
     for sq in queries:
