@@ -757,7 +757,7 @@ _MASKED_ICON_RE = re.compile(
 
 
 def _enhance_cinematic_ai_prompt(prompt_text, state=None):
-    """Build single-frame macro-cinematic 9:16 prompt using 100% positive visual terms (never mentions split screen or collage)."""
+    """Build single-frame macro-cinematic 9:16 prompt; guarantees each character gets at most ONE hero pose per Short."""
     base = _sanitize_flux_prompt(prompt_text)
     beat_low = base.lower()
     world_low = f"{beat_low} {(state or {}).get('fallback_entity', '')}".lower()
@@ -779,6 +779,8 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
     }
     suppressed = set()
     char_hits = []
+    repeated_char_kws = []
+
     for kws, spec in _CHARACTER_VISUAL_BIBLE:
         primary_key = kws[0]
         if primary_key in suppressed:
@@ -786,15 +788,40 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
         if any(re.search(rf"\b{re.escape(k)}\b", beat_low) for k in kws):
             if primary_key in suppress_base:
                 suppressed.add(suppress_base[primary_key])
-            char_hits.append(spec)
-            if len(char_hits) >= 2:
-                break
+            prev_count = 0
+            if isinstance(state, dict):
+                with _SESSION_DEDUP_LOCK:
+                    counts = state.setdefault("bible_char_counts", {})
+                    prev_count = counts.get(primary_key, 0)
+                    counts[primary_key] = prev_count + 1
+            if prev_count == 0:
+                char_hits.append(spec)
+                if len(char_hits) >= 2:
+                    break
+            else:
+                repeated_char_kws.extend(kws)
 
     world_spec = "IMAX 65mm anamorphic cinema still, f/1.4 ultra-shallow bokeh, crisp tactile textures, dramatic rim lighting, deep moody shadow falloff"
     for kws, spec in _WORLD_CINEMA_BIBLE:
         if any(re.search(rf"\b{re.escape(k)}\b", world_low) for k in kws):
             world_spec = spec
             break
+
+    # If this character already appeared in an earlier beat, pivot to a distinct macro prop/portal/environment angle
+    if repeated_char_kws and not char_hits:
+        env_base = base
+        for rk in repeated_char_kws:
+            env_base = re.sub(rf"\b{re.escape(rk)}(?:'s)?\b", "", env_base, flags=re.IGNORECASE)
+        env_base = re.sub(r"\b(she|he|her|his|standing|from behind|over-the-shoulder)\b", "", env_base, flags=re.IGNORECASE)
+        env_base = re.sub(r"\s+", " ", env_base).strip(" ,.-")
+        if len(env_base.split()) < 4:
+            env_base = "glowing dimensional rift and iconic mystical energy surging through atmospheric cinematic architecture"
+        parts = [
+            f"Single continuous full-bleed extreme macro close-up focusing purely on the glowing portal, artifact, energy effect, and atmospheric environment (distinct camera angle, empty of people): {env_base}.",
+            f"Cinematography: {world_spec}.",
+            "One unified uninterrupted borderless vertical photograph filling the entire frame from top edge to bottom edge, seamless atmospheric depth, photorealistic 35mm live-action film grain, clean image without any text.",
+        ]
+        return " ".join(parts)[:1850]
 
     parts = [f"Single continuous full-bleed live-action theatrical film frame: {base}."]
     if char_hits:
@@ -805,6 +832,7 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
         "seamless atmospheric depth, photorealistic 35mm live-action film grain, clean image without any text."
     )
     return " ".join(parts)[:1850]
+
 
 
 
@@ -1151,7 +1179,7 @@ def _pick_clean_yt_candidate(lines):
 
 
 def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=7, focus_out=None):
-    """Score full widescreen stills for narration accuracy & sharpness, and return main subject (focus_x, focus_y) so 9:16 crop never cuts faces."""
+    """Score full widescreen stills for exact character & narration accuracy, returning (focus_x, focus_y) for smart 9:16 crop."""
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state["vision_blocked"]:
         return None
@@ -1164,12 +1192,15 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
     prompt_text = (
         f"Narration: '{narration}'\n"
         f"Expected movie/TV scene: '{expected_subject}'\n"
-        "Pick the single best high-quality live-action movie/series frame that directly matches this narration.\n"
-        "STRICT REJECT (score <= 4): promotional cast posters, floating-head collages, movie/trailer title cards, overlaid text or logos, "
-        "blurry out-of-focus background crowds/extras, dark unrecognizable frames, or unrelated movies/characters.\n"
-        "Score 7-10 ONLY if the frame is sharp, instantly recognizable from the franchise, and genuinely fits the spoken beat.\n"
-        "Also measure the horizontal and vertical center of the MAIN character's face or primary focal subject in that winning image "
-        "so a vertical 9:16 crop frames them cleanly without slicing off their face: focus_x (0.15=left, 0.50=center, 0.85=right), focus_y (0.22=upper, 0.38=mid).\n"
+        "Pick the single best live-action photographic movie/series frame that directly matches this narration.\n"
+        "STRICT CHARACTER MATCH RULE (score <= 3 and REJECT): If the narration or expected scene names a specific character "
+        "(e.g. Stephen Strange / Doctor Strange, Clea, Harry Potter, Dumbledore, Kong, Paul Atreides), you MUST REJECT any image "
+        "whose main focus is a DIFFERENT unmentioned character (for example, NEVER pick Wanda / Scarlet Witch when the line is about Stephen Strange or Clea).\n"
+        "ALSO STRICT REJECT (score <= 3): promotional cast posters, floating-head collages, comic-book drawings, painted promo illustrations, "
+        "title cards, overlaid text or logos, blurry out-of-focus background crowds, dark unrecognizable frames, or unrelated movies.\n"
+        "Score 7-10 ONLY if it is a crisp photographic live-action frame showing the exact matching character or scene.\n"
+        "Measure the horizontal and vertical center of the MAIN character's face or primary focal subject in that winning image "
+        "for vertical 9:16 cropping: focus_x (0.15=left, 0.50=center, 0.85=right), focus_y (0.22=upper, 0.38=mid).\n"
         'Return STRICT JSON: {"best_index": 0, "score": 1-10, "focus_x": 0.5, "focus_y": 0.34}.'
     )
     parts.append({"text": prompt_text})
@@ -1192,6 +1223,7 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
                 pass
         return bi
     return None
+
 
 
 
@@ -1833,7 +1865,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                     return idx, out_jpg, False, f"real_tmdb_still:{chosen_ent}", chosen_key
         return None
 
-    # 1. REAL MOVIE/CAST STILLS FIRST for Beat 0 (strict score>=7 for audio fit) + ALL human-character / real_scene beats
+    # 1. REAL MOVIE/CAST STILLS FIRST for Beat 0 + ALL human-character / real_scene beats (up to 18 Vision-checked stills)
     if is_human or vmode == "real_scene":
         if idx < last_idx and state.get("vault_clips_left", 0) > 0 and cand_entities:
             vault_mp4 = os.path.join(work_dir, f"vault_clip_{idx:02d}.mp4")
@@ -1849,34 +1881,37 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             return hit
 
         if is_human:
-            hit2 = _try_real_stills(min_vis_score=6 if idx == 0 else 5, batch_size=6, offset=6)
+            hit2 = _try_real_stills(min_vis_score=6, batch_size=6, offset=6)
             if hit2:
                 return hit2
 
-            # Clean visually-UNIQUE franchise/cast still with smart Pillow focal crop (never slices faces, never draws AI humans)
-            unused_any = _gather_unused_stills()
-            for u_i, (ent_name, u) in enumerate(unused_any[:10]):
-                if "ytimg.com" in u:
-                    continue
-                try:
-                    r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 7))
-                    if r.status_code != 200 or len(r.content) <= 20000:
+            hit3 = _try_real_stills(min_vis_score=6, batch_size=6, offset=12)
+            if hit3:
+                return hit3
+
+            # ONLY use unverified cast still if Vision API itself is down (never paste wrong character like Wanda when Vision rejected!)
+            if state.get("vision_blocked"):
+                unused_any = _gather_unused_stills()
+                for u_i, (ent_name, u) in enumerate(unused_any[:8]):
+                    try:
+                        r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 7))
+                        if r.status_code != 200 or len(r.content) <= 20000:
+                            continue
+                        ws_p = os.path.join(work_dir, f"cast_ws_{idx:02d}_{u_i}.jpg")
+                        tmp_cp = os.path.join(work_dir, f"cast_cand_{idx:02d}_{u_i}.jpg")
+                        if _make_widescreen_preview(r.content, ws_p) and _frame_image_9x16(r.content, tmp_cp):
+                            mkey = _still_media_key(u)
+                            if _try_claim_image(tmp_cp, mkey, ws_preview_path=ws_p, max_dist=10):
+                                return idx, out_jpg, False, f"real_tmdb_cast:{ent_name}", mkey
+                    except Exception:
                         continue
-                    ws_p = os.path.join(work_dir, f"cast_ws_{idx:02d}_{u_i}.jpg")
-                    tmp_cp = os.path.join(work_dir, f"cast_cand_{idx:02d}_{u_i}.jpg")
-                    if _make_widescreen_preview(r.content, ws_p) and _frame_image_9x16(r.content, tmp_cp):
-                        mkey = _still_media_key(u)
-                        if _try_claim_image(tmp_cp, mkey, ws_preview_path=ws_p, max_dist=10):
-                            return idx, out_jpg, False, f"real_tmdb_cast:{ent_name}", mkey
-                except Exception:
-                    continue
 
     # 2. MACRO-CINEMATIC FLUX.2 AI (non-human props, portals, masks, monsters, environments) + Vision Self-Check
     safe_ai_prompt = ai_prompt
     if is_human:
         safe_ai_prompt = (
-            f"Macro cinematic close-up of the iconic movie prop, artifact, or atmospheric location from: "
-            f"{expected}. Pure environment and object detail, ZERO people, ZERO silhouettes, ZERO masks."
+            f"Macro cinematic close-up of the iconic movie prop, magical artifact, or atmospheric location representing: "
+            f"{expected}. Pure environment and iconic object detail with rich theatrical lighting."
         )
 
     ai_tmp = os.path.join(work_dir, f"ai_cand_{idx:02d}.jpg")
@@ -1885,7 +1920,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         ok_vis, fix_hint = _vision_verify_ai_image(ai_tmp, expected, narration, state)
         if not ok_vis and not state.get("cf_quota_hit"):
             retry_tmp = os.path.join(work_dir, f"ai_retry_{idx:02d}.jpg")
-            retry_prompt = f"{safe_ai_prompt}. CRITICAL ACCURACY FIX: {fix_hint or 'Strictly match authentic movie design; zero random masked figures, zero bull horns, zero people.'}"
+            retry_prompt = f"{safe_ai_prompt}. CRITICAL ACCURACY FIX: {fix_hint or 'Single continuous full-bleed theatrical movie frame matching authentic film design.'}"
             retry_tag = _generate_ai_scene(retry_prompt, retry_tmp, beat_idx=idx, state=state, is_explicit_ai=True)
             if retry_tag and os.path.exists(retry_tmp):
                 os.replace(retry_tmp, ai_tmp)
@@ -1902,8 +1937,6 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     # 3. Last-resort strictly UNIQUE real TMDB still (ZERO repeats allowed in the same Short)
     for ent_name in cand_entities:
         for u_i, u in enumerate((entity_cache.get(ent_name) or {}).get("stills", [])):
-            if "ytimg.com" in u:
-                continue
             ukey = _still_media_key(u)
             with _SESSION_DEDUP_LOCK:
                 if ukey in state.setdefault("session_tmdb_used", set()):
@@ -1923,6 +1956,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     from PIL import Image
     Image.new("RGB", (VIDEO_W, VIDEO_H), (12, 14, 22)).save(out_jpg, "JPEG", quality=90)
     return idx, out_jpg, False, "fallback_matte", None
+
 
 
 
