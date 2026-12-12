@@ -233,16 +233,16 @@ _CHARACTER_VISUAL_BIBLE = [
         "dramatic close-up of MCU Loki with dark swept hair, textured emerald woven wool coat collar, glowing golden-green multiverse timeline threads weaving across his palms against deep cosmic darkness",
     ),
     (
-        ("godzilla",),
-        "monumental low-angle close-up of colossal MonsterVerse Godzilla's craggy charcoal armored scales and jagged dorsal plates pulsing with radiant electric-blue bioluminescence through storm rain and misty clouds",
+        ("spacegodzilla", "space godzilla", "crystalline titan", "cosmic titan"),
+        "colossal live-action MonsterVerse SpaceGodzilla — a gigantic hunched reptilian dinosaur kaiju modeled directly on Godzilla's bulky theropod body: heavy blunt crocodilian reptile head with wide roaring jaws full of jagged fangs, fierce glowing amber reptile eyes, a small flat golden-orange twin-pronged crystal crest on its forehead (NOT curved bull horns), thick armored dark indigo-and-charcoal lizard scales, two enormous jagged translucent white-and-cyan crystalline monolith spires erupting vertically from its reptilian shoulders, rows of glowing white-violet crystal dorsal fins running down its hunched dinosaur back and massive lizard tail, towering in a storm-lit ruined city, STRICTLY reptilian dinosaur Godzilla anatomy, NO humanoid torso, NO human muscles or abs, NO bull horns, NO devil horns, NO demon face",
     ),
     (
-        ("spacegodzilla", "crystalline titan", "cosmic titan"),
-        "monumental low-angle close-up of a colossal cosmic kaiju silhouette with massive jagged glowing amethyst-and-cyan crystal spires jutting from its shoulders against a meteor-lit storm sky",
+        ("godzilla",),
+        "colossal live-action MonsterVerse Godzilla — a gigantic hunched reptilian dinosaur kaiju with a heavy blunt crocodilian snout, glowing fierce eyes, thick craggy dark charcoal armored reptile hide, towering jagged coral-like dorsal plates down its hunched dinosaur back pulsing with intense neon-blue or atomic-magenta bioluminescence, thick reptile neck and massive tail, rising through storm rain and mist, STRICTLY reptilian dinosaur anatomy, NO humanoid body, NO horns",
     ),
     (
         ("kong",),
-        "dramatic tight close-up of colossal MonsterVerse Kong's scarred silver-streaked dark fur, intense amber eyes, and glowing dark crystalline energy veins spreading along his massive fist in misty Hollow Earth jungle",
+        "colossal live-action MonsterVerse Kong — a gigantic prehistoric mountain gorilla kaiju with weathered dark brown silver-streaked fur, broad battle-scarred gorilla chest, heavy brow ridge, fierce expressive amber ape eyes, and glowing dark crystalline veins spreading along his massive knuckles in misty Hollow Earth jungle, STRICTLY realistic giant gorilla anatomy, NO human face",
     ),
     (
         ("paul atreides", "muad'dib", "fremen", "chani", "stilgar"),
@@ -353,8 +353,13 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
     world_low = f"{beat_low} {(state or {}).get('fallback_entity', '')}".lower()
 
     char_hits = []
+    matched_spacegodzilla = False
     for kws, spec in _CHARACTER_VISUAL_BIBLE:
+        if kws[0] == "godzilla" and matched_spacegodzilla:
+            continue
         if any(re.search(rf"\b{re.escape(k)}\b", beat_low) for k in kws):
+            if kws[0] == "spacegodzilla":
+                matched_spacegodzilla = True
             char_hits.append(spec)
             if len(char_hits) >= 2:
                 break
@@ -1160,6 +1165,75 @@ def _still_media_key(u):
     return f"tmdb:{os.path.basename(u)}"
 
 
+_SESSION_DEDUP_LOCK = threading.Lock()
+
+
+def _compute_dhash(img_path):
+    """64-bit perceptual difference hash (catches duplicate stills even under different TMDB URLs/filenames)."""
+    from PIL import Image
+    try:
+        with Image.open(img_path) as im:
+            im = im.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+            px = list(im.getdata())
+        bits = 0
+        for row in range(8):
+            off = row * 9
+            for col in range(8):
+                bits = (bits << 1) | (1 if px[off + col] > px[off + col + 1] else 0)
+        return bits
+    except Exception:
+        return None
+
+
+def _is_visual_dup_locked(img_path, state, max_dist=10):
+    """Must be called under _SESSION_DEDUP_LOCK. Returns True if visually identical/near-identical to an already-used beat."""
+    h = _compute_dhash(img_path)
+    if h is None:
+        return False, None
+    for prev_h in state.setdefault("session_img_dhashes", []):
+        if (h ^ prev_h).bit_count() <= max_dist:
+            return True, h
+    return False, h
+
+
+def _vision_verify_ai_image(img_path, expected_subject, narration, state):
+    """Verify FLUX.2 AI image matches iconic movie/creature anatomy (catches horned-demon Godzilla misfires)."""
+    if state.get("vision_blocked") or not img_path or not os.path.exists(img_path):
+        return True, ""
+    try:
+        with open(img_path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        parts = [
+            {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
+            {
+                "text": (
+                    f"You are auditing an AI-generated movie theory frame.
+"
+                    f"Narration: '{narration}'
+Intended subject: '{expected_subject}'
+"
+                    f"Check strictly: (1) Does it clearly depict the intended movie object/creature/location? "
+                    f"(2) If it depicts a famous monster (Godzilla, SpaceGodzilla, Kong, Sandworm, Dragon), does it match the iconic movie anatomy "
+                    f"(e.g. reptilian dinosaur Godzilla with crocodilian snout and dorsal fins — NOT a humanoid demon with bull horns or human abs)? "
+                    f"(3) No broken text, no ugly deformed faces, no vague unrecognizable blobs.
+"
+                    f"Return STRICT JSON: {{"score": 1-10, "fix_hint": "concise 10-18 word visual correction if score < 7 else empty"}}."
+                )
+            },
+        ]
+        data = _gemini_vision_rest(parts, state)
+        if not isinstance(data, dict):
+            return True, ""
+        sc = int(data.get("score") or 8)
+        hint = str(data.get("fix_hint") or "").strip()
+        if sc < 7:
+            print(f"[AI VISION RETRY] score={sc} subject='{expected_subject[:40]}' fix='{hint[:90]}'", flush=True)
+            return False, hint
+        return True, ""
+    except Exception:
+        return True, ""
+
+
 def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state):
     vmode = (beat.get("visual_mode") or "real_scene").lower()
     entity = (beat.get("beat_tmdb_title") or "").strip()
@@ -1170,7 +1244,6 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     last_idx = state.get("last_idx", -1)
     is_human = _is_human_character_beat(beat, idx=idx)
 
-    # Collect ordered candidate real movie/cast stills from this beat's entity + topic fallback entity
     cand_entities = []
     for ent_name in (entity, state.get("fallback_entity", "")):
         if ent_name and ent_name not in cand_entities:
@@ -1178,16 +1251,39 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
 
     def _gather_unused_stills():
         pool, seen_u = [], set()
+        with _SESSION_DEDUP_LOCK:
+            sess_used = set(state.setdefault("session_tmdb_used", set()))
         for ent_name in cand_entities:
             for u in (entity_cache.get(ent_name) or {}).get("stills", []):
                 if u in seen_u:
                     continue
-                if claim_fn(_still_media_key(u), dry_run=True):
+                mkey = _still_media_key(u)
+                if mkey in sess_used:
+                    continue
+                if claim_fn(mkey, dry_run=True):
                     seen_u.add(u)
                     pool.append((ent_name, u))
         return pool
 
-    def _try_real_stills(min_vis_score=6, batch_size=5, offset=0):
+    def _try_claim_image(chosen_cp, chosen_key, max_dist=10):
+        with _SESSION_DEDUP_LOCK:
+            sess_used = state.setdefault("session_tmdb_used", set())
+            if chosen_key and chosen_key in sess_used:
+                return False
+            is_dup, h = _is_visual_dup_locked(chosen_cp, state, max_dist=max_dist)
+            if is_dup:
+                print(f"[VISUAL DEDUP SKIP] beat={idx} blocked visual duplicate still ({chosen_key})", flush=True)
+                return False
+            if chosen_key and not claim_fn(chosen_key, dry_run=False):
+                return False
+            if chosen_key:
+                sess_used.add(chosen_key)
+            if h is not None:
+                state.setdefault("session_img_dhashes", []).append(h)
+            os.replace(chosen_cp, out_jpg)
+            return True
+
+    def _try_real_stills(min_vis_score=6, batch_size=6, offset=0):
         unused = _gather_unused_stills()
         batch = unused[offset:offset + batch_size]
         if not batch:
@@ -1199,6 +1295,11 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 if r.status_code == 200 and len(r.content) > 18000:
                     cp = os.path.join(work_dir, f"tmdb_cand_{idx:02d}_{offset}_{c_i}.jpg")
                     if _frame_image_9x16(r.content, cp):
+                        # Filter out visual duplicates BEFORE Vision even scores candidates!
+                        with _SESSION_DEDUP_LOCK:
+                            is_dup, _ = _is_visual_dup_locked(cp, state, max_dist=10)
+                        if is_dup:
+                            continue
                         cand_items.append((ent_name, _still_media_key(u), cp))
             except Exception:
                 continue
@@ -1213,14 +1314,12 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             best_i = 0
         if best_i is not None:
             chosen_ent, chosen_key, chosen_cp = cand_items[best_i]
-            if claim_fn(chosen_key, dry_run=False):
-                os.replace(chosen_cp, out_jpg)
+            if _try_claim_image(chosen_cp, chosen_key, max_dist=10):
                 return idx, out_jpg, False, f"real_tmdb_still:{chosen_ent}", chosen_key
         return None
 
     # 1. REAL MOVIE/CAST STILLS FIRST for Beat 0 + ALL human-character / real_scene beats
     if is_human or vmode == "real_scene":
-        # Optional GCS Clip Vault (if user manually drops a mega-hype trailer mp4 into GCS)
         if idx < last_idx and state.get("vault_clips_left", 0) > 0 and cand_entities:
             vault_mp4 = os.path.join(work_dir, f"vault_clip_{idx:02d}.mp4")
             v_path, v_key, v_blob = _extract_gcs_vault_clip(
@@ -1229,66 +1328,82 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if v_path:
                 return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
-        hit = _try_real_stills(min_vis_score=6, batch_size=5, offset=0)
+        hit = _try_real_stills(min_vis_score=6, batch_size=6, offset=0)
         if hit:
             return hit
 
-        # Second scan across deeper cast/franchise stills BEFORE ever giving up on real human imagery
         if is_human:
-            hit2 = _try_real_stills(min_vis_score=5, batch_size=5, offset=5)
+            hit2 = _try_real_stills(min_vis_score=5, batch_size=6, offset=6)
             if hit2:
                 return hit2
 
-            # Still no Vision match -> pick a clean unused franchise/cast still rather than drawing a fake AI human!
+            # Pick a clean visually-UNIQUE unused franchise/cast still rather than drawing an AI human
             unused_any = _gather_unused_stills()
-            for ent_name, u in unused_any[:6]:
+            for u_i, (ent_name, u) in enumerate(unused_any[:10]):
                 if "ytimg.com" in u:
-                    continue  # Never blindly pick an unverified trailer thumbnail (might have title text)
+                    continue
                 try:
                     r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 7))
-                    if r.status_code == 200 and len(r.content) > 20000 and _frame_image_9x16(r.content, out_jpg):
+                    tmp_cp = os.path.join(work_dir, f"cast_cand_{idx:02d}_{u_i}.jpg")
+                    if r.status_code == 200 and len(r.content) > 20000 and _frame_image_9x16(r.content, tmp_cp):
                         mkey = _still_media_key(u)
-                        if claim_fn(mkey, dry_run=False):
+                        if _try_claim_image(tmp_cp, mkey, max_dist=10):
                             return idx, out_jpg, False, f"real_tmdb_cast:{ent_name}", mkey
                 except Exception:
                     continue
 
-    # 2. MACRO-CINEMATIC FLUX.2 AI (strictly non-human props, portals, masks, monsters, environments)
+    # 2. MACRO-CINEMATIC FLUX.2 AI (non-human props, portals, masks, monsters, environments) + Vision Anatomy Self-Check
     safe_ai_prompt = ai_prompt
     if is_human:
-        # Safety net if a brand-new movie has ZERO TMDB stills: keep AI purely non-human (prop/environment only)
         safe_ai_prompt = (
-            f"Macro cinematic close-up of the iconic object, magical artifact, or atmospheric movie setting from: "
-            f"{expected}. STRICTLY NO people, NO human faces, NO actors, purely environment and glowing prop details."
+            f"Macro cinematic close-up of the iconic movie prop, magical artifact, or atmospheric setting from: "
+            f"{expected}. STRICTLY NO people, NO unmasked human faces, purely environment and iconic movie details."
         )
 
-    ai_tag = _generate_ai_scene(safe_ai_prompt, out_jpg, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
-    if ai_tag:
+    ai_tmp = os.path.join(work_dir, f"ai_cand_{idx:02d}.jpg")
+    ai_tag = _generate_ai_scene(safe_ai_prompt, ai_tmp, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
+    if ai_tag and os.path.exists(ai_tmp):
+        # Vision self-check on key creature/movie AI frames (1x automatic anatomy correction retry if score < 7)
+        ok_vis, fix_hint = _vision_verify_ai_image(ai_tmp, expected, narration, state)
+        if not ok_vis and not state.get("cf_quota_hit"):
+            retry_tmp = os.path.join(work_dir, f"ai_retry_{idx:02d}.jpg")
+            retry_prompt = f"{safe_ai_prompt}. CRITICAL ACCURACY FIX: {fix_hint or 'Strictly match authentic movie anatomy and visual design; zero humanoid demons, zero bull horns, zero deformed shapes.'}"
+            retry_tag = _generate_ai_scene(retry_prompt, retry_tmp, beat_idx=idx, state=state, is_explicit_ai=True)
+            if retry_tag and os.path.exists(retry_tmp):
+                os.replace(retry_tmp, ai_tmp)
+                ai_tag = f"{retry_tag}_vfix"
+
+        with _SESSION_DEDUP_LOCK:
+            h_ai = _compute_dhash(ai_tmp)
+            if h_ai is not None:
+                state.setdefault("session_img_dhashes", []).append(h_ai)
+            os.replace(ai_tmp, out_jpg)
         tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_nonhuman_fallback"
         return idx, out_jpg, False, tag, None
 
-    # 3. Last-resort unused real TMDB still (never repeats within same Short unless pool totally empty)
-    sess_tmdb = state.setdefault("session_tmdb_used", set())
-    for allow_dup in (False, True):
-        for ent_name in cand_entities:
-            for u in (entity_cache.get(ent_name) or {}).get("stills", []):
-                if "ytimg.com" in u:
+    # 3. Last-resort strictly UNIQUE real TMDB still (ZERO repeats allowed in the same Short!)
+    for ent_name in cand_entities:
+        for u_i, u in enumerate((entity_cache.get(ent_name) or {}).get("stills", [])):
+            if "ytimg.com" in u:
+                continue
+            ukey = _still_media_key(u)
+            with _SESSION_DEDUP_LOCK:
+                if ukey in state.setdefault("session_tmdb_used", set()):
                     continue
-                ukey = _still_media_key(u)
-                if not allow_dup and ukey in sess_tmdb:
-                    continue
-                try:
-                    r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
-                    if r.status_code == 200 and len(r.content) > 15000 and _frame_image_9x16(r.content, out_jpg):
-                        sess_tmdb.add(ukey)
-                        return idx, out_jpg, False, f"real_tmdb_reuse:{ent_name}", ukey
-                except Exception:
-                    continue
+            try:
+                r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
+                tmp_cp = os.path.join(work_dir, f"last_cand_{idx:02d}_{u_i}.jpg")
+                if r.status_code == 200 and len(r.content) > 15000 and _frame_image_9x16(r.content, tmp_cp):
+                    if _try_claim_image(tmp_cp, ukey, max_dist=10):
+                        return idx, out_jpg, False, f"real_tmdb_unique:{ent_name}", ukey
+            except Exception:
+                continue
 
-    # Emergency matte card so render never crashes
+    # Emergency dark cinematic matte (never repeats a previously shown image)
     from PIL import Image
     Image.new("RGB", (VIDEO_W, VIDEO_H), (12, 14, 22)).save(out_jpg, "JPEG", quality=90)
     return idx, out_jpg, False, "fallback_matte", None
+
 
 
 
