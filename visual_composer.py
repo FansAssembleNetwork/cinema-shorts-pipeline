@@ -229,126 +229,497 @@ def _generate_flux_cloudflare(prompt_text, out_jpg, beat_idx=0, state=None):
 
 
 _CHARACTER_VISUAL_BIBLE = [
-    (
-        ("clea",),
-        "tight cinematic close-up of MCU Clea with flowing platinum-silver hair, dark violet smoky eye makeup, textured metallic deep-purple tactical collar, gripping a radiant violet crystal blade illuminating a jagged glowing amethyst dimensional tear in a rain-slicked New York night alley, NO crown, NO tiara, NO red cloak",
-    ),
+    # ==================== MARVEL / MCU / MULTIVERSE ====================
     (
         ("doctor doom", "victor von doom", "doom's", "dr doom", "dr. doom"),
-        "dramatic tight close-up of Doctor Doom's brushed gunmetal-titanium Latverian steel mask with micro-scratches, riveted brow seams, and intense shadowed eye slits framed inside a heavy dark forest-green woven wool hood with silver clasps, glowing emerald arcane sparks reflecting off hammered steel gauntlets, NO red scarf, NO red fabric, NO crown",
+        "dramatic tight close-up of Doctor Doom's brushed gunmetal-titanium Latverian steel faceplate mask with riveted brow seams and shadowed eye slits framed inside a heavy dark forest-green woven wool hood pinned with twin silver clasps, glowing emerald arcane sparks reflecting off hammered steel gauntlets",
     ),
     (
-        ("scarlet witch", "wanda maximoff", "wanda"),
-        "dramatic close-up of MCU Scarlet Witch with windswept auburn hair, dark crimson textured battle coat collar and sculpted burgundy tiara, glowing ruby-red chaos magic wisps swirling between her fingertips with intense red rim light",
+        ("clea",),
+        "dramatic over-the-shoulder cinematic shot from behind of MCU Clea with long flowing platinum-silver hair and sleek textured metallic deep-purple tactical suit, gripping a radiant violet crystal blade opening a jagged glowing amethyst dimensional rift in a rain-slicked New York night street",
     ),
     (
         ("doctor strange", "stephen strange", "strange"),
-        "tight cinematic close-up of MCU Doctor Strange with silver-streaked temples, intricate embroidered crimson Cloak of Levitation high collar, weathered brass Eye of Agamotto glowing emerald, spinning golden-orange Eldritch mandala sparks illuminating his face",
+        "macro cinematic close-up of weathered brass Eye of Agamotto amulet glowing emerald over embroidered crimson Cloak of Levitation high collar with spinning golden-orange Eldritch mandala sparks",
+    ),
+    (
+        ("scarlet witch", "wanda maximoff", "wanda"),
+        "dramatic over-the-shoulder cinematic shot of glowing ruby-red chaos magic wisps swirling across dark crimson textured battle fabric inside a misty shadowed sanctuary",
+    ),
+    (
+        ("miles morales", "brooklyn spider-man"),
+        "extreme macro close-up of matte black Spider-Man tactical fabric with spray-painted crimson chest emblem and crackling blue-orange bio-electric venom sparks in rain-lit Brooklyn night",
+    ),
+    (
+        ("spider-man 2099", "miguel o'hara", "miguel ohara"),
+        "tight cinematic close-up of futuristic dark-cobalt holographic Spider-Man 2099 mask with glowing jagged crimson spider emblem and translucent laser web cape inside a neon multiverse HQ",
+    ),
+    (
+        ("spider-gwen", "gwen stacy", "ghost-spider"),
+        "tight cinematic close-up of crisp white hooded tactical suit with magenta-and-teal web lining and expressive sleek mask lenses against vibrant painterly skyline bokeh",
+    ),
+    (
+        ("black suit spider-man", "symbiote spider-man"),
+        "extreme macro close-up of glossy pitch-black living alien symbiote suit with raised pearlescent white chest spider emblem and liquid organic tendrils flexing in dark rainlight",
     ),
     (
         ("spider-man", "spiderman", "peter parker"),
         "extreme macro close-up of textured red-and-navy woven Spider-Man suit fabric with raised black webbing and gleaming white mechanical eye lens catching wet neon city reflections, shallow f/1.4 bokeh",
     ),
     (
-        ("venom", "symbiote", "eddie brock"),
-        "extreme macro close-up of glossy pitch-black liquid alien symbiote tendrils with wet specular highlights creeping across textured fabric or pulsing inside a dark glowing laboratory glass containment vial, dramatic rim light, shallow f/1.4 bokeh",
+        ("knull", "king in black"),
+        "monumental dark-fantasy cinematic shot from behind of Knull, a tall pale cosmic symbiote god in obsidian spiked armor with long flowing silver-white hair gripping a blazing crimson-black Necrosword inside a spiral abyss of living black tendrils",
     ),
+    (
+        ("carnage", "cletus kasady"),
+        "extreme macro close-up of glossy wet blood-crimson and pitch-black braided liquid alien symbiote tendrils coiling with razor-like organic sheen in moody neon shadow",
+    ),
+    (
+        ("venom", "symbiote", "eddie brock"),
+        "extreme macro close-up of glossy pitch-black liquid alien symbiote tendrils with wet specular highlights creeping across woven fabric or pulsing inside a dark glowing laboratory glass containment vial, dramatic rim light, shallow f/1.4 bokeh",
+    ),
+    (
+        ("iron man", "tony stark", "mark 85", "ironman"),
+        "extreme macro close-up of battle-scuffed crimson-and-gold titanium Iron Man helmet faceplate with glowing cyan arc reactor light reflecting off rain-beaded metallic armor seams",
+    ),
+    (
+        ("captain america", "steve rogers", "sam wilson"),
+        "macro cinematic close-up of scratched metallic red-white-and-blue Vibranium circular shield with silver star emblem catching golden dust motes and stormy battlefield embers",
+    ),
+    (
+        ("thor", "odinson", "mjolnir", "stormbreaker"),
+        "macro cinematic close-up of ancient Uru hammer Mjolnir and Stormbreaker axe crackling with blinding electric-blue Norse lightning across weathered Asgardian iron and dark storm clouds",
+    ),
+    (
+        ("red hulk", "thaddeus ross"),
+        "monumental low-angle close-up of colossal glowing crimson-skinned Red Hulk fist radiating intense orange thermal heat waves and rising embers over shattered concrete",
+    ),
+    (
+        ("hulk", "bruce banner"),
+        "monumental low-angle close-up of massive textured emerald-green Hulk clenched fist slamming down with glowing gamma energy cracks splitting asphalt in storm dust",
+    ),
+    (
+        ("loki", "god of stories", "sylvie"),
+        "dramatic close-up of textured dark-emerald woven wool coat sleeves and glowing golden-green multiverse timeline threads weaving between hands against deep cosmic darkness",
+    ),
+    (
+        ("thanos", "infinity gauntlet"),
+        "extreme macro close-up of battle-scarred golden Infinity Gauntlet embedded with six radiant glowing Infinity Stones casting prismatic light across smoky ruined Titan sky",
+    ),
+    (
+        ("galactus",),
+        "monumental colossal scale low-angle cosmic shot of Galactus, a planet-sized armored celestial titan wearing an iconic towering twin-pillar metallic violet-and-steel helm blotting out glowing nebulae and swirling planetary rings in deep space",
+    ),
+    (
+        ("silver surfer", "shalla-bal", "norrin radd"),
+        "sleek reflective liquid-chrome cosmic figure gliding on a gleaming mirror-silver surfboard carving blinding cosmic trails across swirling deep-space nebulae and blazing starlight",
+    ),
+    (
+        ("reed richards", "mister fantastic", "mr fantastic"),
+        "tight cinematic retro-futuristic close-up of textured sky-blue and white ribbed Fantastic Four uniform collar with circular 4 emblem beside glowing 1960s holographic multiverse blueprints",
+    ),
+    (
+        ("sue storm", "invisible woman"),
+        "macro cinematic shot of shimmering translucent refractive hexagonal force-field energy rippling through floating dust particles in a futuristic Baxter Building lab",
+    ),
+    (
+        ("johnny storm", "human torch"),
+        "dramatic cinematic shot of a blazing incandescent plasma flame silhouette ascending vertically into a twilight city sky trailing swirling orange embers and heat distortion",
+    ),
+    (
+        ("ben grimm", "the thing", "ever-lovin"),
+        "extreme macro close-up of craggy interlocking burnt-orange rocky stone plates and massive pebbled crag-stone fist cracking asphalt under dramatic rim light",
+    ),
+    (
+        ("franklin richards",),
+        "awe-inspiring macro cosmic shot of tiny swirling miniature galaxies and sparkling golden starlight orbiting peacefully inside a dark shadowed room bathed in celestial glow",
+    ),
+    (
+        ("black panther", "t'challa", "shuri", "wakanda"),
+        "extreme macro close-up of matte obsidian Vibranium Black Panther kinetic-weave mask and silver claw necklace pulsing with glowing royal-violet energy veins in Wakandan twilight",
+    ),
+    (
+        ("sentry", "the void", "robert reynolds"),
+        "dramatic backlit cinematic silhouette hovering midair inside a blinding golden-sun corona bleeding outward into pitch-black abyssal shadow tendrils over a darkened skyscraper skyline",
+    ),
+    (
+        ("daredevil", "matt murdock"),
+        "tight neo-noir close-up of battle-scuffed matte dark-crimson armored Daredevil helmet cowl with subtle brow ridges glistening in pouring Hell's Kitchen rain under neon red streetlight glow",
+    ),
+    (
+        ("punisher", "frank castle"),
+        "gritty macro close-up of worn matte-black Kevlar tactical vest painted with a distressed weathered white skull emblem catching cold alley streetlight rain",
+    ),
+    (
+        ("kingpin", "wilson fisk"),
+        "dramatic backlit low-angle shot from behind of an imposing broad-shouldered figure in a crisp tailored white suit jacket gazing out a rain-streaked Manhattan penthouse window",
+    ),
+    (
+        ("moon knight", "khonshu", "marc spector"),
+        "dramatic tight close-up of ancient wrapped linen bandages forming a stark white hooded Moon Knight mask with glowing crescent eyes beneath a massive full moon over Egyptian stone",
+    ),
+    (
+        ("ghost rider", "johnny blaze", "robbie reyes"),
+        "dramatic macro close-up of glowing molten hellfire flames engulfing weathered black leather jacket chains and scorched chrome motorcycle handlebars on a wet midnight highway",
+    ),
+    (
+        ("mephisto",),
+        "moody gothic close-up of an antique crimson velvet throne room illuminated by flickering hellfire candlelight and smoldering arcane contract parchment floating in dark smoke",
+    ),
+    (
+        ("kang", "kang the conqueror", "he who remains"),
+        "tight sci-fi close-up of glowing sapphire holographic faceplate visor over brushed metallic violet-and-emerald futuristic chronal armor inside a swirling golden timeline citadel",
+    ),
+    (
+        ("beyonder", "battleworld"),
+        "monumental cosmic aerial shot of Battleworld, a fractured patchwork planet forged from glowing colliding earth continents held together by blinding white cosmic energy seams in deep space",
+    ),
+    (
+        ("shang-chi", "ten rings"),
+        "extreme macro close-up of ten ancient engraved mystical iron-and-gold arm rings levitating in midair radiating luminous azure-and-amber dragon energy arcs",
+    ),
+    (
+        ("ant-man", "scott lang", "quantum realm"),
+        "macro close-up of weathered brushed-steel and crimson Pym-tech helmet visor reflecting luminous swirling subatomic Quantum Realm nebulae",
+    ),
+    (
+        ("ultron", "white vision"),
+        "extreme macro close-up of sleek articulated brushed titanium cybernetic jaw and glowing crimson or luminous pale-cyan optical circuits humming inside a dark server chamber",
+    ),
+    (
+        ("rocket raccoon", "groot", "guardians of the galaxy"),
+        "cinematic close-up of intricate braided living tree-bark armor twigs sprouting tiny glowing yellow bioluminescent spores inside a weathered metallic starship cockpit",
+    ),
+    # ==================== X-MEN & MUTANTS ====================
     (
         ("deadpool", "wade wilson"),
         "tight close-up of scuffed matte crimson-and-black paneled Deadpool tactical mask and shoulder fabric with fine weave texture, dusty golden-hour desert backlight and shallow bokeh",
     ),
     (
-        ("wolverine", "logan"),
-        "dramatic tight close-up of Wolverine's rugged bearded jaw, weathered yellow-and-navy tactical shoulder armor, and three gleaming silver adamantium claws reflecting cold metallic rim light",
+        ("wolverine", "logan", "x-23", "laura kinney"),
+        "dramatic macro close-up of weathered yellow-and-navy tactical gauntlet and three gleaming silver adamantium claws reflecting cold metallic rim light through misty smoke",
     ),
     (
-        ("loki", "god of stories"),
-        "dramatic close-up of MCU Loki with dark swept hair, textured emerald woven wool coat collar, glowing golden-green multiverse timeline threads weaving across his palms against deep cosmic darkness",
+        ("magneto", "erik lehnsherr"),
+        "dramatic tight close-up of iconic brushed burgundy-and-gunmetal Magneto telepathy-proof steel helmet hovering amidst levitating twisted steel girders and glowing electromagnetic sparks",
     ),
     (
-        ("spacegodzilla", "space godzilla", "crystalline titan", "cosmic titan"),
-        "colossal live-action MonsterVerse SpaceGodzilla — a gigantic hunched reptilian dinosaur kaiju modeled directly on Godzilla's bulky theropod body: heavy blunt crocodilian reptile head with wide roaring jaws full of jagged fangs, fierce glowing amber reptile eyes, a small flat golden-orange twin-pronged crystal crest on its forehead (NOT curved bull horns), thick armored dark indigo-and-charcoal lizard scales, two enormous jagged translucent white-and-cyan crystalline monolith spires erupting vertically from its reptilian shoulders, rows of glowing white-violet crystal dorsal fins running down its hunched dinosaur back and massive lizard tail, towering in a storm-lit ruined city, STRICTLY reptilian dinosaur Godzilla anatomy, NO humanoid torso, NO human muscles or abs, NO bull horns, NO devil horns, NO demon face",
+        ("professor x", "charles xavier", "cerebro"),
+        "atmospheric wide-to-tight cinematic shot inside the spherical dark metallic Cerebro chamber illuminated by glowing cerulean psychic light grid and gleaming silver telemetry helmet",
     ),
     (
-        ("godzilla",),
-        "colossal live-action MonsterVerse Godzilla — a gigantic hunched reptilian dinosaur kaiju with a heavy blunt crocodilian snout, glowing fierce eyes, thick craggy dark charcoal armored reptile hide, towering jagged coral-like dorsal plates down its hunched dinosaur back pulsing with intense neon-blue or atomic-magenta bioluminescence, thick reptile neck and massive tail, rising through storm rain and mist, STRICTLY reptilian dinosaur anatomy, NO humanoid body, NO horns",
+        ("cyclops", "scott summers"),
+        "dramatic tight close-up of sleek ruby-quartz metallic X-Men visor glowing intensely with a blazing scarlet optic beam illuminating rain and floating dust motes",
     ),
     (
-        ("kong",),
-        "colossal live-action MonsterVerse Kong — a gigantic prehistoric mountain gorilla kaiju with weathered dark brown silver-streaked fur, broad battle-scarred gorilla chest, heavy brow ridge, fierce expressive amber ape eyes, and glowing dark crystalline veins spreading along his massive knuckles in misty Hollow Earth jungle, STRICTLY realistic giant gorilla anatomy, NO human face",
+        ("dark phoenix", "jean grey", "phoenix force"),
+        "awe-inspiring cosmic silhouette engulfed in colossal swirling golden-orange fiery solar Phoenix wings erupting across starry deep-space dust",
     ),
     (
-        ("paul atreides", "muad'dib", "fremen", "chani", "stilgar"),
-        "tight cinematic close-up of a Dune Fremen warrior in matte-charcoal weathered stillsuit collar and nose-tube catchpocket, piercing luminous sapphire-blue Eyes of Ibad reflecting golden Arrakis desert light, dusty windblown cloak",
+        ("gambit", "remy lebeau"),
+        "extreme macro close-up of gloved fingertips gripping a weathered playing card supercharged with crackling hot-magenta kinetic plasma sparks beneath a dark leather trench coat",
     ),
     (
-        ("sandworm", "shai-hulud"),
-        "monumental close-up of a colossal Dune sandworm breaching from golden Arrakis dunes, thousands of translucent crystalline teeth emerging from a towering wall of sunlit ochre dust",
+        ("nightcrawler", "kurt wagner"),
+        "dramatic moody atmospheric shot of swirling indigo-black brimstone teleportation smoke cloud bursting with tiny crimson embers inside a gothic cathedral hallway",
     ),
     (
-        ("harry potter", "hermione", "ron weasley", "marauder", "hogwarts"),
-        "tight moody close-up of dark wool Hogwarts robes, weathered wooden wand tip igniting warm golden sparks inside an ancient candlelit Scottish stone corridor with drifting dust motes and f/1.4 bokeh",
+        ("ororo munroe", "x-men storm", "mutant storm"),
+        "monumental dramatic shot from behind of flowing white hair billowing beneath towering dark thunderheads split by blinding white arcs of atmospheric lightning",
     ),
     (
-        ("dumbledore", "voldemort", "snape", "ravenclaw", "slytherin"),
-        "dramatic close-up of intricately embroidered dark medieval wizard robes and glowing arcane runes inside a towering gothic candlelit Hogwarts hall bathed in cold stormy moonlight",
+        ("apocalypse", "en sabah nur", "sentinel"),
+        "monumental low-angle shot of a colossal towering metallic violet-and-steel Sentinel robot glowing with intense palm plasma thrusters looming over smoky ruined city streets",
     ),
+    # ==================== DCU / BATMAN / SUPERMAN / JUSTICE LEAGUE ====================
     (
-        ("batman", "bruce wayne"),
+        ("batman", "bruce wayne", "gotham", "batmobile"),
         "tight neo-noir close-up of rain-beaded matte dark-charcoal armored batsuit cowl and stitched leather collar illuminated by warm sodium-amber Gotham street reflections in pouring rain",
     ),
     (
-        ("superman", "clark kent", "man of tomorrow"),
-        "dramatic close-up of textured royal-blue Kryptonian suit fabric and embossed crimson-and-gold chest emblem catching warm golden sunrise rim light against blurred Metropolis glass towers",
+        ("superman", "clark kent", "man of tomorrow", "supergirl", "kara zor-el"),
+        "macro close-up of textured royal-blue Kryptonian suit fabric and embossed crimson-and-gold shield crest catching warm golden sunrise rim light against blurred Metropolis glass towers",
     ),
     (
-        ("targaryen", "daemon", "rhaenyra", "aemond", "dragon"),
-        "dramatic close-up of braided platinum hair, embossed dark steel-and-crimson Targaryen armor, flickering torchlight reflections and drifting embers with a dragon silhouette in smoky sky behind",
+        ("krypto",),
+        "cinematic low-angle shot of a heroic scruffy white dog wearing a fluttering weathered crimson Kryptonian cape standing on gleaming crystalline Fortress of Solitude ice at sunrise",
     ),
     (
-        ("star wars", "jedi", "sith", "darth", "mandalorian", "starfighter"),
-        "tight cinematic close-up of weathered scuffed metallic armor or coarse woven Jedi hood illuminated by the intense blue or crimson glow of a plasma lightsaber blade in smoky corridor haze",
+        ("lex luthor", "lexcorp"),
+        "sleek dramatic macro close-up of a glowing translucent emerald Kryptonite crystal shard held inside a high-tech brushed titanium containment chamber overlooking Metropolis at night",
     ),
     (
-        ("vecna", "upside down", "hawkins", "eleven", "stranger things"),
-        "atmospheric 1980s close-up of wet dark Upside Down vines, floating white ash spores, and dramatic crimson storm lightning reflecting on a vintage suburban window at night",
+        ("joker", "arthur fleck", "harley quinn"),
+        "moody neo-noir macro close-up of a rain-soaked weathered playing card pinned to a wet brick Gotham alley wall under flickering green-and-magenta neon reflections",
+    ),
+    (
+        ("wonder woman", "diana prince", "themyscira"),
+        "macro cinematic close-up of battle-scarred golden Lasso of Truth glowing with warm celestial light beside brushed bronze Amazonian gauntlets and engraved shield",
+    ),
+    (
+        ("green lantern", "hal jordan", "john stewart", "lanterns"),
+        "extreme macro close-up of an intricate emerald-green cosmic power ring and glowing metallic lantern battery casting radiant jade energy constructs across dark cosmic space",
+    ),
+    (
+        ("the flash", "barry allen", "wally west", "speed force"),
+        "dynamic motion-blurred cinematic macro shot of crimson armored runner boots crackling with blistering golden Speed Force lightning arcs down a rain-slicked midnight highway",
+    ),
+    (
+        ("darkseid", "apokolips", "anti-life"),
+        "monumental low-angle cosmic shot of Darkseid, a colossal craggy obsidian-armored stone tyrant standing before fiery lava firepits of Apokolips with twin blazing crimson Omega eyes",
+    ),
+    (
+        ("brainiac",),
+        "eerie high-tech sci-fi close-up of a glowing emerald-lit metallic skull-shaped alien dreadnought ship projecting luminous green tractor beams over a miniaturized bottled glass city",
+    ),
+    (
+        ("lobo",),
+        "gritty cosmic macro close-up of heavy spiked metal space-bike exhaust pipes blasting neon-blue plasma flames through a gritty asteroid belt",
+    ),
+    (
+        ("clayface", "riddler", "court of owls"),
+        "moody gothic noir close-up of an antique porcelain white owl mask resting on dark mahogany beside flickering candlelight in a rain-drenched Gotham manor",
+    ),
+    # ==================== MONSTERVERSE (GODZILLA x KONG / MONARCH) ====================
+    (
+        ("spacegodzilla", "space godzilla", "crystalline titan", "cosmic titan"),
+        "colossal live-action MonsterVerse SpaceGodzilla, a gigantic hunched reptilian dinosaur kaiju with heavy blunt crocodilian snout, wide roaring fanged reptile jaws, fierce glowing amber lizard eyes, small flat golden crystal brow crest, thick armored dark-indigo reptile scales, two enormous jagged translucent white-and-cyan crystal monolith spires erupting vertically from its scaly reptilian shoulders, rows of glowing white-violet crystal dorsal fins running down its hunched dinosaur spine and thick lizard tail, towering through storm clouds over ruined city buildings",
+    ),
+    (
+        ("mechagodzilla", "mecha godzilla"),
+        "monumental low-angle shot of colossal matte-titanium armored Mechagodzilla, a gigantic mechanical robotic dinosaur titan with glowing crimson visor optics and glowing red photon dorsal vents roaring through rain and neon city smoke",
+    ),
+    (
+        ("destoroyah",),
+        "colossal live-action demonic crimson-plated crustacean kaiju titan with jagged obsidian exoskeleton wings, glowing golden micro-oxygen chest core, and volcanic smoke rising from a burning metropolis",
+    ),
+    (
+        ("king ghidorah", "ghidorah"),
+        "monumental low-angle shot of colossal three-headed golden-scaled winged dragon kaiju King Ghidorah spreading gigantic storm-blocking wings amidst crackling golden tropical hurricane lightning",
+    ),
+    (
+        ("mothra",),
+        "awe-inspiring luminous shot of colossal ethereal Mothra spreading gigantic bioluminescent emerald-and-gold patterned wings shining like heavenly sunbeams through dark storm clouds",
+    ),
+    (
+        ("shimo",),
+        "colossal live-action four-legged pale pearlescent-white crystalline reptile titan with shimmering frost-blue dorsal ice crystals breathing freezing glacial mist inside Hollow Earth",
+    ),
+    (
+        ("godzilla",),
+        "colossal live-action MonsterVerse Godzilla, a gigantic hunched reptilian dinosaur kaiju with heavy blunt crocodilian snout, roaring reptile jaws, thick craggy dark-charcoal armored lizard hide, towering jagged coral-like dorsal plates running down its hunched dinosaur back pulsing with intense neon-blue atomic bioluminescence, massive reptile tail, emerging through storm rain and mist",
+    ),
+    (
+        ("kong", "skar king", "suko"),
+        "colossal live-action MonsterVerse Kong, a gigantic prehistoric mountain gorilla kaiju with weathered silver-streaked dark brown fur, broad battle-scarred gorilla chest, fierce amber ape eyes, gripping a glowing atomic dorsal-plate battle axe in misty Hollow Earth jungle",
+    ),
+    # ==================== DUNE (PART THREE / MESSIAH) ====================
+    (
+        ("sandworm", "shai-hulud"),
+        "monumental low-angle shot of a colossal Dune sandworm breaching from golden Arrakis desert dunes, vast circular maw of thousands of translucent crystalline teeth emerging from a towering wall of sunlit ochre dust",
+    ),
+    (
+        ("paul atreides", "muad'dib", "fremen", "chani", "stilgar", "alia atreides", "duncan idaho", "bene gesserit"),
+        "dramatic atmospheric over-the-shoulder shot of a cloaked Dune Fremen figure in matte-charcoal weathered stillsuit hood gazing out across endless windblown golden Arrakis dunes and a monolithic brutalist citadel at twilight",
+    ),
+    (
+        ("harkonnen", "feyd-rautha", "baron harkonnen", "giedi prime"),
+        "stark monochrome high-contrast brutalist cinema frame of a colossal obsidian Harkonnen ornithopter hovering beneath an eclipsed black sun over Giedi Prime arena",
+    ),
+    # ==================== HARRY POTTER / WIZARDING WORLD ====================
+    (
+        ("voldemort", "tom riddle", "horcrux", "nagini"),
+        "eerie macro dark-fantasy close-up of a weathered antique jeweled locket and cracked diary radiating swirling emerald-black smoky magic beside a coiled dark serpent in shadowed stone ruins",
+    ),
+    (
+        ("dementor", "azkaban"),
+        "chilling dark-fantasy shot of ragged shadowy cloaked Dementor wraith gliding silently through freezing white frost mist over a towering stormy stone castle bridge",
+    ),
+    (
+        ("harry potter", "hermione", "ron weasley", "marauder", "hogwarts", "mirror of erised", "sorting hat"),
+        "macro cinematic close-up of an antique carved wooden wand igniting warm golden sparks beside leather spellbooks and an ornate ancient gilded mirror inside a candlelit Scottish gothic stone corridor with drifting dust motes and f/1.4 bokeh",
+    ),
+    (
+        ("dumbledore", "snape", "sirius black", "draco malfoy", "ravenclaw", "slytherin", "gryffindor", "hufflepuff"),
+        "atmospheric wide-to-tight cinematic shot of a towering candlelit gothic Scottish castle Great Hall with floating warm candles, ancient stone arches, and cold stormy moonlight streaming through tall stained glass",
+    ),
+    # ==================== STAR WARS ====================
+    (
+        ("darth vader", "anakin skywalker"),
+        "dramatic tight close-up of glossy scarred obsidian Darth Vader helmet mask catching vivid crimson plasma lightsaber reflections through dense white starship corridor steam",
+    ),
+    (
+        ("darth maul", "darth sidious", "palpatine", "kylo ren", "sith"),
+        "dramatic moody close-up of a jagged crackling crimson crossguard or double-bladed lightsaber blade illuminating a dark hooded silhouette inside a smoky obsidian Sith temple",
+    ),
+    (
+        ("mandalorian", "din djarin", "boba fett", "grogu"),
+        "tight cinematic close-up of gleaming forged silver Beskar Mandalorian T-visor helmet reflecting warm desert campfire glow with tiny hovering metallic pod beside it",
+    ),
+    (
+        ("thrawn", "ahsoka", "baylan skoll", "luke skywalker", "obi-wan", "yoda", "rey skywalker", "star wars", "jedi", "starfighter"),
+        "tight cinematic close-up of a weathered metallic lightsaber hilt igniting a glowing azure or twin white plasma blade casting crisp light across a smoky industrial starship bridge overlooking starry hyperspace",
+    ),
+    # ==================== WESTEROS / HOUSE OF THE DRAGON / GOT ====================
+    (
+        ("night king", "white walker"),
+        "chilling close-up of crystalline ice-blue forged blade glistening amidst swirling blizzard snow and glowing sapphire frost eyes in dark northern winter night",
+    ),
+    (
+        ("vhagar", "caraxes", "syrax", "balerion", "drogon", "sunfyre", "vermithor", "targaryen", "daemon", "rhaenyra", "aemond", "dragon"),
+        "monumental cinematic close-up of a colossal scaly dark-crimson and bronze medieval dragon with glowing amber reptile eyes and curling furnace smoke emerging above a torchlit gothic stone keep in storm mist",
+    ),
+    (
+        ("dunk and egg", "ser duncan", "westeros", "iron throne"),
+        "atmospheric prestige medieval cinema shot of the jagged forged-sword Iron Throne standing in a cavernous torchlit stone hall bathed in dusty shafts of morning sunlight",
+    ),
+    # ==================== LORD OF THE RINGS ====================
+    (
+        ("gollum", "smeagol", "one ring"),
+        "extreme macro cinematic close-up of the gleaming golden One Ring resting on dark wet cavern stone with blazing fiery Elvish script glowing across its polished gold band",
+    ),
+    (
+        ("sauron", "mordor", "nazgul", "witch-king", "balrog"),
+        "monumental dark-fantasy shot of colossal jagged black obsidian armor and towering dark spire of Barad-dur crowned by a blazing molten-orange lidless Eye of Fire over smoky volcanic ash",
+    ),
+    (
+        ("gandalf", "aragorn", "frodo", "legolas", "galadriel", "middle-earth", "lord of the rings"),
+        "sweeping atmospheric cinema shot of a glowing weathered wooden wizard staff and forged Elven silver sword illuminated by ethereal blue glow inside ancient misty stone ruins of Middle-earth",
+    ),
+    # ==================== STRANGER THINGS ====================
+    (
+        ("vecna", "henry creel", "mind flayer", "demogorgon"),
+        "eerie 1980s practical-effects horror shot of a colossal shadowy spider-like Mind Flayer silhouette towering behind crimson lightning clouds over wet tangled dark Upside Down vines and floating white ash spores",
+    ),
+    (
+        ("upside down", "hawkins", "eleven", "stranger things", "hopper"),
+        "atmospheric 1980s close-up of flickering glowing Christmas string lights, vintage grandfather clock chimes, floating white ash spores, and crimson storm lightning illuminating a dark suburban house at night",
+    ),
+    # ==================== AVATAR (PANDORA / FIRE AND ASH) ====================
+    (
+        ("varang", "ash people", "fire and ash"),
+        "dramatic nocturnal Pandora scene of glowing molten-orange volcanic ash drifting across charred bioluminescent jungle vines and obsidian rock under twin alien moons",
+    ),
+    (
+        ("jake sully", "neytiri", "eywa", "toruk", "pandora", "na'vi", "avatar"),
+        "awe-inspiring lush bioluminescent Pandoran night rainforest with glowing neon-cyan floating Tree of Souls woodsprites drifting past towering misty Hallelujah floating mountains",
+    ),
+    # ==================== JUMANJI / JURASSIC / ALIEN / PREDATOR / SCI-FI ====================
+    (
+        ("jumanji", "bravestone", "ruby roundhouse"),
+        "macro cinematic close-up of a weathered antique carved wooden Jumanji board game box and glowing emerald Jaguar jewel pulsing with mysterious jungle mist on an attic floor",
+    ),
+    (
+        ("jurassic", "t-rex", "tyrannosaurus", "velociraptor", "spinosaurus", "mosasaurus", "dinosaur"),
+        "monumental low-angle cinema shot of a massive scaly prehistoric Tyrannosaurus rex dinosaur head emerging from pouring tropical storm rain with water droplets beading on leathery hide and piercing amber reptile eye",
+    ),
+    (
+        ("xenomorph", "alien romulus", "predator", "yautja"),
+        "chilling dark sci-fi close-up of glossy wet biomechanical obsidian Xenomorph dome or glowing crimson triple-dot laser sight cutting through misty industrial spaceship steam",
+    ),
+    (
+        ("jack sparrow", "davy jones", "black pearl", "pirates of the caribbean"),
+        "atmospheric stormy nautical cinema shot of an ancient brass compass resting on rain-soaked weathered pirate ship timber beneath tattered black sails and green sea lightning",
+    ),
+    # ==================== MAJOR ANIMATED FRANCHISES (SHREK / ICE AGE / PIXAR / SONIC / MARIO) ====================
+    (
+        ("shrek", "donkey", "puss in boots", "far far away"),
+        "rich cinematic fairy-tale scene of a mossy gnarled swamp treehouse glowing warmly at twilight with an antique storybook opening in golden magical sparkles",
+    ),
+    (
+        ("scrat", "ice age", "boiling point", "manny", "ice age sid", "diego"),
+        "dramatic cinematic prehistoric scene of a gleaming golden acorn wedged into a colossal cracking sapphire glacier wall erupting with glowing volcanic steam vents beneath aurora skies",
+    ),
+    (
+        ("woody", "buzz lightyear", "toy story"),
+        "warm nostalgic macro Pixar-style cinematic shot of a weathered stitched sheriff badge and scuffed green-and-white space ranger wing glowing softly in golden bedroom window sunbeams",
+    ),
+    (
+        ("incredibles", "mr. incredible", "elastigirl", "jack-jack", "syndrome"),
+        "sleek retro-futuristic mid-century cinematic close-up of a matte crimson super-suit fabric with iconic bold golden-black i crest reflecting glowing island volcano skyline",
+    ),
+    (
+        ("elsa", "frozen", "arendelle", "olaf"),
+        "breathtaking luminous cinematic shot of intricate spiraling crystalline ice magic fractals forming a towering translucent sapphire glacier castle under shimmering emerald Northern Lights",
+    ),
+    (
+        ("miguel", "coco", "land of the dead"),
+        "vibrant magical nocturnal cinema shot of a glowing golden marigold petal bridge stretching toward a towering lantern-lit Mexican afterlife city under deep indigo stars",
+    ),
+    (
+        ("toothless", "hiccup", "how to train your dragon", "night fury"),
+        "cinematic close-up of a sleek pitch-black scaled Night Fury dragon with luminous emerald-green eyes and glowing violet plasma breath sparks soaring through misty Viking sea stacks",
+    ),
+    (
+        ("kung fu panda", "dragon warrior", "tai lung"),
+        "atmospheric golden-hour cinematic shot of an ancient jade dragon scroll unfurling amidst drifting pink peach blossoms on a misty Chinese mountain temple courtyard",
+    ),
+    (
+        ("sonic", "shadow the hedgehog", "knuckles", "tails", "chaos emerald"),
+        "dynamic macro cinematic shot of a gleaming floating golden warp ring and glowing cyan-and-crimson Chaos Emeralds crackling with electric speed lightning over rain-slicked Tokyo asphalt",
+    ),
+    (
+        ("super mario", "bowser", "luigi", "mushroom kingdom"),
+        "vivid cinematic fantasy shot of a gleaming golden Super Star glowing brightly above mossy brick fortress battlements with volcanic embers rising in the distant twilight sky",
     ),
 ]
 
+
 _WORLD_CINEMA_BIBLE = [
     (
-        ("marvel", "mcu", "avengers", "doomsday", "secret wars", "doctor strange", "deadpool", "spider-man", "loki", "x-men", "clea", "venom"),
+        ("marvel", "mcu", "avengers", "doomsday", "secret wars", "doctor strange", "deadpool", "spider-man", "loki", "x-men", "clea", "venom", "fantastic four", "wakanda", "daredevil", "sentry", "galactus"),
         "IMAX 65mm anamorphic cinema still, f/1.4 ultra-shallow depth of field, rich tactile fabric and metal micro-textures, deep shadow falloff, crisp specular highlights, volumetric mist",
     ),
     (
-        ("godzilla", "kong", "supernova", "monsterverse", "hollow earth", "titan"),
+        ("godzilla", "kong", "supernova", "monsterverse", "hollow earth", "titan", "spacegodzilla", "ghidorah", "mothra"),
         "Legendary Pictures IMAX 70mm monumental cinematography, storm rain droplets, glowing cyan-and-amber volumetric atmosphere, rich dark contrast",
     ),
     (
-        ("dune", "arrakis", "atreides", "fremen", "water of life", "messiah"),
+        ("dune", "arrakis", "atreides", "fremen", "water of life", "messiah", "harkonnen"),
         "Denis Villeneuve and Greig Fraser IMAX 65mm cinematography, muted desert ochre and slate-blue palette, fine 35mm film grain, brutalist scale",
     ),
     (
-        ("harry potter", "hogwarts", "wizarding", "dumbledore", "ravenclaw"),
+        ("harry potter", "hogwarts", "wizarding", "dumbledore", "ravenclaw", "voldemort", "slytherin", "azkaban"),
         "Warner Bros 35mm dark-fantasy cinematography, warm flickering candlelight gold against deep Scottish twilight blue, drifting dust motes, shallow bokeh",
     ),
     (
-        ("batman", "gotham", "dc", "superman"),
+        ("batman", "gotham", "dc", "superman", "metropolis", "green lantern", "darkseid", "joker"),
         "Greig Fraser neo-noir anamorphic 35mm cinematography, rain-slicked specular reflections, deep shadow contrast with warm amber rim light",
     ),
     (
-        ("house of the dragon", "game of thrones", "westeros", "targaryen", "dunk"),
+        ("house of the dragon", "game of thrones", "westeros", "targaryen", "dunk", "dragon", "night king"),
         "HBO prestige 35mm medieval cinematography, natural flickering firelight, gritty practical leather, hammered iron, and atmospheric smoke",
     ),
     (
-        ("star wars", "starfighter", "mandalorian"),
-        "ILM practical live-action sci-fi cinematography, lived-in scuffed metal textures, subtle anamorphic lens flare, smoky industrial haze",
+        ("lord of the rings", "middle-earth", "mordor", "gollum", "sauron", "gandalf"),
+        "New Zealand epic 35mm fantasy cinematography, sweeping misty valleys, warm torchlight against volcanic obsidian gloom, timeless rich film grain",
     ),
     (
-        ("stranger things", "hawkins", "upside down"),
+        ("star wars", "starfighter", "mandalorian", "jedi", "sith", "darth vader", "ahsoka"),
+        "ILM practical live-action sci-fi cinematography, lived-in scuffed metal textures, subtle anamorphic blue lens flare, smoky industrial haze",
+    ),
+    (
+        ("stranger things", "hawkins", "upside down", "vecna", "mind flayer"),
         "1980s Kodak 35mm practical film cinematography, nocturnal fog, deep indigo shadows, glowing red lightning highlights",
     ),
+    (
+        ("avatar", "pandora", "eywa", "na'vi", "fire and ash"),
+        "James Cameron 3D IMAX high-clarity cinematography, glowing bioluminescent flora, deep atmospheric twilight mist and rich cyan-gold contrast",
+    ),
+    (
+        ("jumanji", "jurassic", "dinosaur", "t-rex"),
+        "lush blockbuster 35mm adventure cinematography, misty emerald jungle canopy, dramatic golden sunbeams, tactile weathered wood and storm rain",
+    ),
+    (
+        ("alien", "xenomorph", "predator", "pirates"),
+        "high-contrast Ridley Scott anamorphic 35mm sci-fi/adventure cinematography, moody wet steam, dramatic backlight and deep shadow textures",
+    ),
+    (
+        ("shrek", "ice age", "toy story", "incredibles", "frozen", "coco", "how to train your dragon", "kung fu panda", "sonic", "super mario"),
+        "feature-film theatrical CGI lighting, rich subsurface scattering, atmospheric volumetric sunbeams, ultra-detailed micro-textures, shallow cinematic depth of field",
+    ),
 ]
+
 
 _FLUX_SAFETY_SUBS = [
     (r"\bslicing\b", "opening"),
@@ -386,19 +757,35 @@ _MASKED_ICON_RE = re.compile(
 
 
 def _enhance_cinematic_ai_prompt(prompt_text, state=None):
-    """Build macro-cinematic, film-accurate 9:16 prompt with zero costume bleed and zero creepy random masked figures."""
+    """Build single-frame macro-cinematic 9:16 prompt using 100% positive visual terms (never mentions split screen or collage)."""
     base = _sanitize_flux_prompt(prompt_text)
     beat_low = base.lower()
     world_low = f"{beat_low} {(state or {}).get('fallback_entity', '')}".lower()
 
+    suppress_base = {
+        "spacegodzilla": "godzilla",
+        "mechagodzilla": "godzilla",
+        "miles morales": "spider-man",
+        "spider-man 2099": "spider-man",
+        "spider-gwen": "spider-man",
+        "black suit spider-man": "spider-man",
+        "red hulk": "hulk",
+        "knull": "venom",
+        "carnage": "venom",
+        "darth vader": "thrawn",
+        "darth maul": "thrawn",
+        "mandalorian": "thrawn",
+        "varang": "jake sully",
+    }
+    suppressed = set()
     char_hits = []
-    matched_spacegodzilla = False
     for kws, spec in _CHARACTER_VISUAL_BIBLE:
-        if kws[0] == "godzilla" and matched_spacegodzilla:
+        primary_key = kws[0]
+        if primary_key in suppressed:
             continue
         if any(re.search(rf"\b{re.escape(k)}\b", beat_low) for k in kws):
-            if kws[0] == "spacegodzilla":
-                matched_spacegodzilla = True
+            if primary_key in suppress_base:
+                suppressed.add(suppress_base[primary_key])
             char_hits.append(spec)
             if len(char_hits) >= 2:
                 break
@@ -409,27 +796,53 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
             world_spec = spec
             break
 
-    is_named_masked_icon = bool(_MASKED_ICON_RE.search(beat_low))
-    if is_named_masked_icon:
-        subject_guard = "NO generic unmasked faces, NO random extra people, focus strictly on the iconic movie helmet/mask and tactile suit details."
-    else:
-        subject_guard = "ZERO people, ZERO human figures, ZERO silhouettes, ZERO masked figures, ZERO horns — depict ONLY the iconic object, creature, architecture, or atmospheric movie environment."
-
-    parts = [f"Ultra-detailed live-action theatrical film frame: {base}."]
+    parts = [f"Single continuous full-bleed live-action theatrical film frame: {base}."]
     if char_hits:
-        parts.append("Screen-accurate visual details: " + "; ".join(char_hits) + ".")
-    parts.append(f"Camera & lighting: {world_spec}.")
+        parts.append("Authentic film details: " + "; ".join(char_hits) + ".")
+    parts.append(f"Cinematography: {world_spec}.")
     parts.append(
-        "Dynamic tight close-up or dramatic angled vertical 9:16 composition filling the entire frame. "
-        "Photorealistic live-action film grain. STRICTLY NO text, NO words, NO logos, NO watermarks, NO comic style, NO poster collage, NO split screen. "
-        + subject_guard
+        "One unified uninterrupted borderless vertical photograph filling the entire frame from top edge to bottom edge, "
+        "seamless atmospheric depth, photorealistic 35mm live-action film grain, clean image without any text."
     )
     return " ".join(parts)[:1850]
 
 
 
-def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None):
-    """Generate 9:16 frame via FLUX.2 [klein] 4B (safe retry on 400 flag, NEVER globally disabled on 400) -> FLUX.1 [schnell] steps=8 fallback."""
+
+def _is_split_collage(img_path):
+    """Detect 2-panel horizontal split-screen collages (solid divider line or abrupt mid-frame horizontal seam)."""
+    from PIL import Image
+    try:
+        with Image.open(img_path) as im:
+            g = im.convert("L").resize((90, 160), Image.Resampling.BILINEAR)
+        px = list(g.getdata())
+        w, h = 90, 160
+        rows = [px[y * w:(y + 1) * w] for y in range(h)]
+        means = [sum(r) / w for r in rows]
+        stds = [(sum((v - m) ** 2 for v in r) / w) ** 0.5 for r, m in zip(rows, means)]
+
+        for y in range(int(h * 0.28), int(h * 0.72)):
+            if stds[y] < 12.0:
+                if abs(means[y] - means[y - 4]) > 26.0 or abs(means[y] - means[y + 4]) > 26.0:
+                    return True
+
+        def _row_diff(y1, y2):
+            r1, r2 = rows[y1], rows[y2]
+            return sum(abs(a - b) for a, b in zip(r1, r2)) / w
+
+        for y in range(int(h * 0.44), int(h * 0.56)):
+            seam = _row_diff(y - 1, y + 1)
+            above = _row_diff(y - 4, y - 2)
+            below = _row_diff(y + 2, y + 4)
+            if seam > 36.0 and above < 16.0 and below < 16.0:
+                return True
+        return False
+    except Exception:
+        return False
+
+
+def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
+    """Generate unified single-frame 9:16 image via FLUX.2 [klein] 4B (768x1024 prevents panel stacking) -> FLUX.1 [schnell] steps=8."""
     import base64
     from io import BytesIO
     from PIL import Image, ImageEnhance, ImageOps
@@ -455,21 +868,19 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None):
             b64_img = (data.get("result") or {}).get("image", "")
             raw_bytes = base64.b64decode(b64_img) if b64_img else b""
         if not raw_bytes or len(raw_bytes) < 10000:
-            return None
+            return False
         im = Image.open(BytesIO(raw_bytes)).convert("RGB")
-        # ImageOps.fit keeps exact 9:16 proportions for BOTH 576x1024 (FLUX.2) and 1024x1024 (FLUX.1) without stretching!
         im = ImageOps.fit(im, (VIDEO_W, VIDEO_H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.36))
         im = ImageEnhance.Sharpness(im).enhance(1.08)
         im = ImageEnhance.Contrast(im).enhance(1.04)
         im.save(out_jpg, "JPEG", quality=94)
         return os.path.exists(out_jpg) and os.path.getsize(out_jpg) > 15000
 
-    # Attempt 1: FLUX.2 [klein] 4B (try full prompt, then softer cosmic/moody retry if safety-flagged)
-    if not (state and state.get("flux2_unavailable")):
+    if not force_flux1 and not (state and state.get("flux2_unavailable")):
         url_f2 = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-2-klein-4b"
         f2_prompts = [
             full_prompt,
-            f"Cinematic atmospheric close-up scene illustrating: {_sanitize_flux_prompt(prompt_text)}. Moody theatrical rim lighting, f/1.4 shallow bokeh, IMAX 65mm film grain, vertical 9:16, no text, no logos.",
+            f"Single unified full-bleed atmospheric theatrical photograph illustrating: {_sanitize_flux_prompt(prompt_text)}. Moody rim lighting, f/1.4 shallow bokeh, IMAX 65mm film grain, clean borderless frame.",
         ]
         for attempt_i, fp in enumerate(f2_prompts):
             try:
@@ -478,12 +889,15 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None):
                     headers=headers,
                     files={
                         "prompt": (None, fp),
-                        "width": (None, "576"),
+                        "width": (None, "768"),
                         "height": (None, "1024"),
                     },
                     timeout=(6, 32),
                 )
                 if r2.status_code == 200 and _save_cf_resp(r2):
+                    if _is_split_collage(out_jpg):
+                        print("[AI SPLIT-COLLAGE RETRY] FLUX.2 produced 2-panel split -> regenerating clean single frame on FLUX.1", flush=True)
+                        break
                     return "flux2_ai"
                 if r2.status_code == 429:
                     if state is not None:
@@ -495,13 +909,11 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None):
                         state["flux2_unavailable"] = True
                     print(f"[CF FLUX2 DISABLED] HTTP {r2.status_code}: {r2.text[:140]}", flush=True)
                     break
-                # HTTP 400 (safety flag) is per-prompt ONLY — do NOT disable FLUX.2 for other beats!
                 print(f"[CF FLUX2 RETRY {attempt_i+1}] HTTP {r2.status_code}: {r2.text[:120]}", flush=True)
             except Exception as e:
                 print(f"[CF FLUX2 EXC] {e}", flush=True)
                 break
 
-    # Attempt 2: FLUX.1 [schnell] at full steps=8 (STRICTLY prompt + steps only — no width/height!)
     url_f1 = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-1-schnell"
     try:
         r1 = requests.post(
@@ -524,8 +936,10 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None):
         return None
 
 
-def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None, is_explicit_ai=True):
-    return _call_cf_flux_v18_1(prompt_text, out_jpg, state=state)
+
+def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None, is_explicit_ai=True, force_flux1=False):
+    return _call_cf_flux_v18_1(prompt_text, out_jpg, state=state, force_flux1=force_flux1)
+
 
 
 _UNRELEASED_TMDB_RE = re.compile(
@@ -583,7 +997,7 @@ def _resolve_released_tmdb_queries(entity_title):
 
 
 def _fetch_tmdb_assets_for_entity(entity_title):
-    """Fetch crisp original-res movie/TV scene stills + top-4 lead cast tagged stills across the franchise."""
+    """Fetch ONLY clean landscape original-res movie/TV scene stills (ZERO YouTube CLIP thumbnails, ZERO vertical posters)."""
     if not TMDB_API_KEY or not entity_title:
         return {"stills": [], "yt_keys": []}
 
@@ -591,7 +1005,7 @@ def _fetch_tmdb_assets_for_entity(entity_title):
     if not search_queries:
         return {"stills": [], "yt_keys": []}
 
-    stills, cast_stills, trailer_stills, yt_keys, seen = [], [], [], [], set()
+    stills, cast_stills, yt_keys, seen = [], [], [], set()
     visited_ids = set()
 
     for q_title in search_queries:
@@ -609,7 +1023,6 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                     continue
                 visited_ids.add((mtype, mid))
 
-                # 1. TV episode stills FIRST (authentic in-show character scenes, never posters)
                 if mtype == "tv":
                     for season_num in (2, 1):
                         sr = requests.get(f"https://api.themoviedb.org/3/tv/{mid}/season/{season_num}", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
@@ -622,20 +1035,25 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                                         seen.add(u)
                                         stills.append(u)
 
-                # 2. Clean textless movie/TV backdrops (DO NOT drop top 8 — those hold the iconic main cast stills; Vision blocks posters!)
                 ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
                 if ir.status_code == 200:
                     clean_bds = [
-                        b for b in ir.json().get("backdrops", [])[:35]
-                        if b.get("iso_639_1") is None and b.get("file_path") and float(b.get("aspect_ratio") or 1.77) >= 1.50
+                        b for b in ir.json().get("backdrops", [])[:45]
+                        if b.get("iso_639_1") is None
+                        and b.get("file_path")
+                        and float(b.get("aspect_ratio") or 0) >= 1.65
+                        and (b.get("width") or 0) >= 1200
                     ]
-                    for b in clean_bds[:18]:
+                    if len(clean_bds) > 18:
+                        clean_bds = clean_bds[6:]
+                    elif len(clean_bds) > 10:
+                        clean_bds = clean_bds[3:]
+                    for b in clean_bds[:20]:
                         u = f"https://image.tmdb.org/t/p/original{b['file_path']}"
                         if u not in seen:
                             seen.add(u)
                             stills.append(u)
 
-                # 3. Top-4 billed lead cast tagged movie stills (ensures all main stars appear in full-page stills!)
                 try:
                     cr = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/credits", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
                     if cr.status_code == 200:
@@ -651,10 +1069,14 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                                 media = tg.get("media") or {}
                                 if media.get("id") != mid:
                                     continue
+                                if (tg.get("image_type") or "").lower() != "backdrop":
+                                    continue
+                                if float(tg.get("aspect_ratio") or 0) < 1.60:
+                                    continue
                                 fp = tg.get("file_path")
                                 if not fp or tg.get("iso_639_1") is not None:
                                     continue
-                                if (tg.get("width") or 0) < 780:
+                                if (tg.get("width") or 0) < 1000:
                                     continue
                                 u = f"https://image.tmdb.org/t/p/original{fp}"
                                 if u not in seen:
@@ -665,25 +1087,10 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                                         break
                 except Exception:
                     pass
-
-                # 4. Official trailer HD frames as secondary candidates
-                vr = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/videos", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
-                if vr.status_code == 200:
-                    tr_added = 0
-                    for v in vr.json().get("results", []):
-                        if v.get("site") == "YouTube" and v.get("key") and v.get("type") in ("Clip", "Trailer", "Teaser"):
-                            yt_keys.append(v["key"])
-                            if tr_added < 2:
-                                tu = f"https://i.ytimg.com/vi/{v['key']}/maxresdefault.jpg"
-                                if tu not in seen:
-                                    seen.add(tu)
-                                    trailer_stills.append(tu)
-                                    tr_added += 1
                 break
         except Exception as e:
             print(f"[TMDB FETCH WARN] {q_title}: {e}", flush=True)
 
-    # Interleave main backdrops & lead-cast stills so every star gets represented early
     merged = []
     max_len = max(len(stills), len(cast_stills))
     for i in range(max_len):
@@ -691,9 +1098,9 @@ def _fetch_tmdb_assets_for_entity(entity_title):
             merged.append(stills[i])
         if i < len(cast_stills):
             merged.append(cast_stills[i])
-    merged.extend(trailer_stills)
-    print(f"[TMDB POOL] '{entity_title}' -> queries={search_queries} backdrops={len(stills)} cast_stills={len(cast_stills)} trailers={len(trailer_stills)}", flush=True)
+    print(f"[TMDB POOL] '{entity_title}' -> queries={search_queries} backdrops={len(stills)} cast_scenes={len(cast_stills)} yt_thumbs=0", flush=True)
     return {"stills": merged[:32], "yt_keys": yt_keys}
+
 
 
 
@@ -1202,12 +1609,25 @@ _HUMAN_CHARACTER_RE = re.compile(
 )
 
 
+_CAMEO_OR_ZERO_TMDB_RE = re.compile(
+    r"\b(clea|doctor doom|victor von doom|dr\.?\s*doom|galactus|silver surfer|shalla-bal|norrin radd|"
+    r"sentry|the void|mephisto|knull|carnage|kang|beyonder|franklin richards|ghost rider|moon knight|khonshu|ultron|"
+    r"spacegodzilla|space godzilla|destoroyah|mechagodzilla|king ghidorah|mothra|shimo|skar king|"
+    r"darkseid|brainiac|lobo|clayface|court of owls|krypto|"
+    r"sauron|balrog|nazgul|witch-king|gollum|smeagol|one ring|"
+    r"vecna|mind flayer|demogorgon|dementor|night king|varang|ash people|xenomorph|predator|toothless|scrat)\b",
+    flags=re.IGNORECASE,
+)
+
+
 def _is_human_character_beat(beat, idx=-1):
-    """Return True if this beat should use REAL movie/cast stills instead of AI (0% AI human faces)."""
-    if idx == 0:
-        return True  # Beat 0 (0-3s hook) ALWAYS shows recognizable real movie/cast visuals
+    """Return True if this beat should use REAL movie/cast stills instead of AI (0% AI unmasked leads; cameo/unreleased/monster icons can use AI)."""
     vmode = (beat.get("visual_mode") or "").lower()
     blob = f"{beat.get('expected_subject', '')} {beat.get('ai_scene_prompt', '')} {beat.get('narration', '')}"
+    if _CAMEO_OR_ZERO_TMDB_RE.search(blob):
+        return False
+    if idx == 0:
+        return True
     has_human = bool(_HUMAN_CHARACTER_RE.search(blob))
     is_pure_non_human = bool(_NON_HUMAN_VISUAL_RE.search(blob)) and not has_human
     if vmode == "real_scene":
@@ -1215,6 +1635,7 @@ def _is_human_character_beat(beat, idx=-1):
     if has_human and not is_pure_non_human:
         return True
     return False
+
 
 
 def _still_media_key(u):
@@ -1270,7 +1691,7 @@ def _vision_verify_ai_image(img_path, expected_subject, narration, state):
             "1) Does it clearly depict the intended movie object, creature, or setting?\n"
             "2) If it depicts a famous monster (Godzilla, SpaceGodzilla, Kong, Sandworm, Dragon), does it match authentic movie anatomy "
             "(e.g. reptilian dinosaur Godzilla with crocodilian snout and dorsal fins — NOT a humanoid demon with bull horns)?\n"
-            "3) STRICT REJECT (score <= 4): creepy random masked or horned human figures that don't belong in the franchise (e.g. masked figures in Harry Potter/Jumanji), "
+            "3) STRICT REJECT (score <= 4): 2-panel split-screen collages, horizontal divider bars, creepy random masked or horned figures, "
             "deformed faces, broken text, or off-topic visuals.\n"
             'Return STRICT JSON: {"score": 1-10, "fix_hint": "concise 10-18 word visual correction if score < 7 else empty"}.'
         )
@@ -1846,8 +2267,8 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     beats = script.get("beats", [])
     last_idx = len(beats) - 1
 
-    if beats:
-        beats[0]["visual_mode"] = "real_scene"  # Beat 0 hook: recognizable real cast/movie frame
+    if beats and _is_human_character_beat(beats[0], idx=0):
+        beats[0]["visual_mode"] = "real_scene"  # Beat 0 hook: real cast frame when main cast exists on TMDB
 
     min_ai = min(3, max(2, math.ceil(len(beats) * 0.25)))
     ai_indices = [i for i, b in enumerate(beats) if i > 0 and (b.get("visual_mode") or "").lower() == "ai_scene" and not _is_human_character_beat(b, idx=i)]
