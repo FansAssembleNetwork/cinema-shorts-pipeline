@@ -203,7 +203,7 @@ def _call_groq_70b_json(prompt, temperature=0.70):
                 "model": g_model,
                 "response_format": {"type": "json_object"},
                 "messages": [
-                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. HIGH-RETENTION FAN-THEORY, SYNC & VISUAL RULES (v18.7 — ALL CINEMATIC UNIVERSES): 1) Write 10-12 beats totaling 118-136 words (52-58 seconds runtime, strictly under 60s). ONE concrete visual point per beat so the image switches at the exact moment narration moves to the next point. 2) UNIVERSAL 4-ACT FAN STORY STRUCTURE (Marvel, Harry Potter, MonsterVerse, Dune, Star Wars, DC, GOT, Jumanji, Stranger Things, etc.): - Beat 0 (0-4s Visual-Aligned Hook): Open with a sharp curiosity question or bold lore contradiction naming the iconic hero/villain/monster in the first 6 words so the opening real movie frame matches the spoken words 100% AND hooks fans scrolling Shorts. NEVER start with 'Everyone missed' or 'Most fans missed'. Never write 'Doctor Doomsday'. - Beats 1-4 (Real Canon Proof): Cite 2-3 REAL, specific in-universe details fans recognize (named artifacts, scenes, spells, post-credit moments, comic/book lore, character quotes). - Beats 5-8 (Mind-Blowing Twist & Stakes): Deliver ONE concrete, surprising theory connecting those canon clues to the upcoming movie/series. STRICTLY FORBIDDEN: generic PR/marketing filler ('showrunners promised', 'expanded runtime', 'minor book mentions', 'complete reinvention', 'television formula', 'ultimate crossover'). Tell an actual in-universe story! - Beats 9-11 (2-Sided Fan Debate + CTA): Pose a sharp two-sided lore question fans will want to argue over in the comments (e.g. 'Is X actually saving Y or secretly trapping them?'), then close with a punchy Like/Comment/Subscribe CTA. 3) ZERO AI HUMANS RULE: Set visual_mode='real_scene' on Beat 0 (MUST match Beat 0's named recognizable character/cast!) AND on EVERY beat showing unmasked human characters. 4) Use visual_mode='ai_scene' ONLY on 3-4 beats depicting unmistakable NON-HUMAN subjects: iconic movie props/artifacts, dimensional portals, giant monsters (Godzilla, SpaceGodzilla, Kong, Sandworm, Dragon), fully masked icons (Doctor Doom steel mask, Spider-Man mask, Batman cowl), or atmospheric empty movie locations. 5) On EVERY ai_scene beat, write a vivid 25-40 word macro-cinematic 'ai_scene_prompt' with tight close-up framing, f/1.4 bokeh, tactile textures, and ZERO random people or masked figures. Return ONLY valid JSON."},
+                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. HIGH-RETENTION FAN-THEORY, SYNC & VISUAL RULES (v18.7 — ALL CINEMATIC UNIVERSES): 1) Write 10-12 beats totaling 118-136 words (52-58 seconds runtime, strictly under 60s). ONE concrete visual point per beat so the image switches at the exact moment narration moves to the next point. 2) UNIVERSAL 4-ACT FAN STORY STRUCTURE (Marvel, Harry Potter, MonsterVerse, Dune, Star Wars, DC, GOT, Jumanji, Stranger Things, etc.): - Beat 0 (0-4s Visual-Aligned Hook): Open with a sharp curiosity question or bold lore contradiction naming the iconic hero/villain/monster in the first 6 words so the opening real movie frame matches the spoken words 100% AND hooks fans scrolling Shorts. NEVER start with 'Everyone missed' or 'Most fans missed'. Never write 'Doctor Doomsday'. - Beats 1-4 (Real Canon Proof): Cite 2-3 REAL, specific in-universe details fans recognize (named artifacts, scenes, spells, post-credit moments, comic/book lore, character quotes). - Beats 5-8 (Mind-Blowing Twist & Stakes): Deliver ONE concrete, surprising theory connecting those canon clues to the upcoming movie/series. STRICTLY FORBIDDEN: generic PR/marketing filler ('showrunners promised', 'expanded runtime', 'minor book mentions', 'complete reinvention', 'television formula', 'ultimate crossover'). Tell an actual in-universe story! - Beats 9-11 (2-Sided Fan Debate + CTA): Pose a sharp two-sided lore question fans will want to argue over in the comments (e.g. 'Is X actually saving Y or secretly trapping them?'), then close with a punchy Like, Comment, and Subscribe to Fans Assemble Network CTA. 3) ZERO AI HUMANS RULE: Set visual_mode='real_scene' on Beat 0 (MUST match Beat 0's named recognizable character/cast!) AND on EVERY beat showing unmasked human characters. 4) Use visual_mode='ai_scene' ONLY on 3-4 beats depicting unmistakable NON-HUMAN subjects: iconic movie props/artifacts, dimensional portals, giant monsters (Godzilla, SpaceGodzilla, Kong, Sandworm, Dragon), fully masked icons (Doctor Doom steel mask, Spider-Man mask, Batman cowl), or atmospheric empty movie locations. 5) On EVERY ai_scene beat, write a vivid 25-40 word macro-cinematic 'ai_scene_prompt' with tight close-up framing, f/1.4 bokeh, tactile textures, and ZERO random people or masked figures. Return ONLY valid JSON."},
                     {"role": "user", "content": prompt},
                 ],
                 "temperature": temperature,
@@ -367,7 +367,7 @@ def generate_validated_script(topic_packet, cfg, past_entries):
             "- Second-to-last beat MUST freeze on ONE specific unanswered mystery question.\n"
             "- `cliffhanger_hook` MUST be a concise 6-10 word noun/question phrase (NO trailing question mark).\n"
             "- Final beat (CTA) MUST be tagged `visual_mode: \"ai_scene\"` and say EXACTLY: "
-            "\"Hit like, drop your guess, and subscribe for Part 2 at 6:16!\""
+            "\"Hit like, drop your guess, and subscribe to Fans Assemble Network for Part 2 at 6:16!\""
         )
     elif mode == "PART2_RESOLUTION":
         ending_rule = (
@@ -377,14 +377,14 @@ def generate_validated_script(topic_packet, cfg, past_entries):
             f"'Everyone missed who secretly holds the real answer—here is the Part 2 reveal.').\n"
             f"- Deliver the full payoff using: {topic_packet.get('resolution_notes', '')}\n"
             "- Final beat MUST be tagged `visual_mode: \"ai_scene\"` and say EXACTLY: "
-            "\"Hit like, comment your verdict, and subscribe for the next secret!\""
+            "\"Hit like, comment your verdict, and subscribe to Fans Assemble Network for the next secret!\""
         )
     else:
         ending_rule = (
             "STANDALONE CURIOSITY ARC:\n"
             "- Decode 2 real, verifiable canon details from iconic scenes/post-credit moments, then escalate into a gripping theory.\n"
             "- Final beat MUST be tagged `visual_mode: \"ai_scene\"` and say EXACTLY: "
-            "\"Hit like, comment your guess, and subscribe for the next breakdown!\""
+            "\"Hit like, comment your guess, and subscribe to Fans Assemble Network for the next breakdown!\""
         )
 
     base_prompt = f"""
@@ -445,7 +445,7 @@ NARRATION & VISUAL RULES (STRICT):
 Return STRICT JSON:
 {{
   "title": "High-curiosity, unique title under 62 chars with 1 emoji ending in #Shorts",
-  "description": "2-sentence curiosity summary + 'New VerseWatch breakdowns drop daily at 6:16 PM & 1:13 AM IST 👀' + 'Images & metadata via TMDB.' + 4-5 targeted hashtags",
+  "description": "2-sentence curiosity summary + 'New Fans Assemble Network (F.A.N.) breakdowns drop daily at 6:16 PM & 1:13 AM IST 👀' + 'Images & metadata via TMDB.' + 4-5 targeted hashtags",
   "franchise": "{topic_packet['franchise']}",
   "tmdb_search_title": "{topic_packet.get('tmdb_fallback', topic_packet['upcoming_title'])}",
   "music_search_query": "Exact 3-6 word soundtrack/theme query",

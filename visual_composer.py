@@ -2114,137 +2114,312 @@ def _draw_cursor(d, tip_x, tip_y, alpha=255):
     d.polygon(pts, fill=(255, 255, 255, alpha), outline=(15, 18, 25, alpha))
 
 
-def _render_cta_overlays(work_dir, dur, cta_fps=20):
+UNIVERSE_CTA_THEMES = {
+    "mcu":               {"primary": (212, 32, 46),  "accent": (255, 206, 72),  "bg": (22, 12, 18), "label": "F.A.N. • MCU"},
+    "harry_potter":      {"primary": (168, 36, 42),  "accent": (240, 194, 72),  "bg": (16, 18, 32), "label": "F.A.N. • WIZARDING"},
+    "pixar":             {"primary": (34, 148, 240), "accent": (255, 198, 62),  "bg": (14, 22, 36), "label": "F.A.N. • PIXAR"},
+    "disney":            {"primary": (44, 102, 232), "accent": (255, 214, 96),  "bg": (12, 18, 38), "label": "F.A.N. • DISNEY"},
+    "spiderverse":       {"primary": (235, 34, 126), "accent": (46, 228, 255),  "bg": (20, 10, 28), "label": "F.A.N. • SPIDER-VERSE"},
+    "dreamworks":        {"primary": (48, 176, 86),  "accent": (176, 104, 255), "bg": (14, 24, 22), "label": "F.A.N. • DREAMWORKS"},
+    "dcu":               {"primary": (196, 46, 38),  "accent": (245, 178, 46),  "bg": (16, 18, 24), "label": "F.A.N. • DC UNIVERSE"},
+    "star_wars":         {"primary": (36, 172, 255), "accent": (255, 62, 62),   "bg": (10, 16, 28), "label": "F.A.N. • STAR WARS"},
+    "avatar_pandora":    {"primary": (0, 196, 214),  "accent": (126, 255, 232), "bg": (8, 22, 30),  "label": "F.A.N. • PANDORA"},
+    "lotr":              {"primary": (212, 152, 34), "accent": (255, 216, 110), "bg": (22, 18, 12), "label": "F.A.N. • MIDDLE-EARTH"},
+    "minecraft":         {"primary": (62, 188, 72),  "accent": (66, 232, 245),  "bg": (16, 24, 18), "label": "F.A.N. • MINECRAFT"},
+    "nintendo":          {"primary": (230, 34, 42),  "accent": (255, 214, 54),  "bg": (22, 14, 18), "label": "F.A.N. • NINTENDO"},
+    "one_piece":         {"primary": (235, 156, 28), "accent": (58, 192, 255),  "bg": (14, 22, 34), "label": "F.A.N. • GRAND LINE"},
+    "demon_slayer":      {"primary": (26, 178, 142), "accent": (255, 118, 42),  "bg": (14, 22, 24), "label": "F.A.N. • DEMON SLAYER"},
+    "monsterverse":      {"primary": (0, 178, 255),  "accent": (118, 238, 255), "bg": (10, 18, 30), "label": "F.A.N. • MONSTERVERSE"},
+    "sonic":             {"primary": (28, 118, 255), "accent": (255, 212, 46),  "bg": (10, 18, 38), "label": "F.A.N. • SONIC"},
+    "atla":              {"primary": (236, 116, 28), "accent": (54, 206, 226),  "bg": (20, 16, 18), "label": "F.A.N. • AIRBENDER"},
+    "stranger_things":   {"primary": (226, 26, 44),  "accent": (142, 92, 255),  "bg": (18, 10, 22), "label": "F.A.N. • HAWKINS"},
+    "got_westeros":      {"primary": (218, 78, 22),  "accent": (255, 192, 68),  "bg": (22, 14, 12), "label": "F.A.N. • WESTEROS"},
+    "wednesday":         {"primary": (142, 64, 232), "accent": (228, 218, 255), "bg": (16, 12, 24), "label": "F.A.N. • NEVERMORE"},
+    "dune":              {"primary": (218, 138, 38), "accent": (84, 194, 255),  "bg": (24, 18, 12), "label": "F.A.N. • ARRAKIS"},
+    "nostalgia_reboots": {"primary": (44, 178, 112), "accent": (255, 198, 56),  "bg": (14, 24, 20), "label": "F.A.N. • CLASSICS"},
+    "default":           {"primary": (232, 34, 52),  "accent": (255, 206, 62),  "bg": (16, 20, 32), "label": "FANS ASSEMBLE NETWORK"},
+}
+
+
+def _fetch_tmdb_logo_png(titles_to_try, work_dir):
+    """Fetch official transparent English movie/series PNG logo from TMDB for Frame 0 hook."""
+    from PIL import ImageFilter
+    api_key = os.environ.get("TMDB_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    queries = []
+    for raw in titles_to_try:
+        t = (raw or "").strip()
+        if not t:
+            continue
+        if t not in queries:
+            queries.append(t)
+        for q in _resolve_released_tmdb_queries(t):
+            if q and q not in queries:
+                queries.append(q)
+
+    for q in queries[:6]:
+        try:
+            sr = requests.get(
+                "https://api.themoviedb.org/3/search/multi",
+                params={"api_key": api_key, "query": q, "include_adult": "false", "language": "en-US"},
+                timeout=(4, 7),
+            )
+            if sr.status_code != 200:
+                continue
+            results = [x for x in sr.json().get("results", []) if x.get("media_type") in ("movie", "tv")]
+            for hit in results[:2]:
+                mid = hit.get("id")
+                mtype = hit.get("media_type")
+                if not mid:
+                    continue
+                ir = requests.get(
+                    f"https://api.themoviedb.org/3/{mtype}/{mid}/images",
+                    params={"api_key": api_key, "include_image_language": "en,null"},
+                    timeout=(4, 7),
+                )
+                if ir.status_code != 200:
+                    continue
+                logos = [
+                    lg for lg in ir.json().get("logos", [])
+                    if (lg.get("file_path") or "").lower().endswith(".png")
+                ]
+                if not logos:
+                    continue
+                logos.sort(key=lambda x: (1 if x.get("iso_639_1") == "en" else 0, x.get("vote_average", 0), x.get("width", 0)), reverse=True)
+                fp = logos[0]["file_path"]
+                img_r = requests.get(f"https://image.tmdb.org/t/p/w500{fp}", timeout=(4, 8))
+                if img_r.status_code != 200 or len(img_r.content) < 2500:
+                    continue
+                im = Image.open(io.BytesIO(img_r.content)).convert("RGBA")
+                bbox = im.getbbox()
+                if bbox:
+                    im = im.crop(bbox)
+                max_w, max_h = 620, 185
+                scale = min(max_w / max(1, im.width), max_h / max(1, im.height))
+                nw, nh = max(40, int(im.width * scale)), max(24, int(im.height * scale))
+                im = im.resize((nw, nh), Image.Resampling.LANCZOS)
+
+                pad = 26
+                canvas = Image.new("RGBA", (nw + pad * 2, nh + pad * 2), (0, 0, 0, 0))
+                alpha = im.split()[3]
+                shadow = Image.new("RGBA", im.size, (0, 0, 0, 215))
+                shadow.putalpha(alpha)
+                sh_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+                sh_layer.paste(shadow, (pad, pad + 6))
+                sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(radius=9))
+                canvas = Image.alpha_composite(canvas, sh_layer)
+                canvas.paste(im, (pad, pad), im)
+
+                out_png = os.path.join(work_dir, "beat0_movie_logo.png")
+                canvas.save(out_png)
+                print(f"[BEAT0 LOGO] Loaded official TMDB logo for '{q}' ({nw}x{nh})", flush=True)
+                return out_png
+        except Exception as e:
+            print(f"[BEAT0 LOGO SKIP] {q}: {e}", flush=True)
+            continue
+    return None
+
+
+def _render_cta_overlays(work_dir, dur, cta_fps=20, universe_slug="default"):
+    theme = UNIVERSE_CTA_THEMES.get(universe_slug, UNIVERSE_CTA_THEMES["default"])
+    p_col = theme["primary"]
+    a_col = theme["accent"]
+    bg_col = theme["bg"]
+    brand_lbl = theme["label"]
+
     n_frames = max(1, int(math.ceil(dur * cta_fps)))
     like_dir = os.path.join(work_dir, "cta_like")
+    comm_dir = os.path.join(work_dir, "cta_comment")
     sub_dir = os.path.join(work_dir, "cta_sub")
     os.makedirs(like_dir, exist_ok=True)
+    os.makedirs(comm_dir, exist_ok=True)
     os.makedirs(sub_dir, exist_ok=True)
 
-    f_like = _load_font(34)
-    f_sub = _load_font(42)
+    f_pill = _load_font(32)
+    f_sub = _load_font(40)
+    f_tag = _load_font(22)
 
-    lw, lh = 340, 220
-    sw, sh = 680, 210
+    lw, lh = 360, 200
+    cw, ch = 430, 200
+    sw, sh = 740, 235
     blank_like = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
+    blank_comm = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     blank_sub = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
 
     for i in range(n_frames):
         t = i / float(cta_fps)
         p = min(1.0, t / max(0.5, dur))
 
-        # 1. LIKE POINTER + TAP RIPPLE (First half of CTA beat)
+        # 1. UNIVERSE-THEMED LIKE POINTER (0.02..0.38)
         like_path = os.path.join(like_dir, f"f_{i:04d}.png")
-        if 0.03 <= p <= 0.54:
+        if 0.02 <= p <= 0.38:
             im = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
             d = ImageDraw.Draw(im)
-            in_prog = min(1.0, (p - 0.03) / 0.12)
-            slide_x = int(-85 * ((1.0 - in_prog) ** 3))
-            nudge = 0
-            if 0.22 <= p <= 0.36:
-                tap_u = (p - 0.22) / 0.14
-                nudge = int(16 * math.sin(tap_u * math.pi))
+            in_prog = min(1.0, (p - 0.02) / 0.09)
+            slide_x = int(-80 * ((1.0 - in_prog) ** 3))
+            nudge = int(16 * math.sin(((p - 0.14) / 0.11) * math.pi)) if 0.14 <= p <= 0.25 else 0
 
-            if 0.23 <= p <= 0.44:
-                rip_u = (p - 0.23) / 0.21
+            if 0.15 <= p <= 0.34:
+                rip_u = (p - 0.15) / 0.19
                 for ring_off in (0.0, 0.28):
                     ru = max(0.0, min(1.0, (rip_u - ring_off) / 0.72))
                     if ru > 0.0:
-                        rad = int(14 + 44 * ru)
-                        ra = int(235 * (1.0 - ru))
-                        cx, cy = 304, 110
-                        d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=(255, 75, 90, ra), width=5)
+                        rad = int(14 + 46 * ru)
+                        ra = int(240 * (1.0 - ru))
+                        cx, cy = 320, 100
+                        d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=(*a_col, ra), width=5)
 
-            px0, py0 = 36 + slide_x + nudge, 74
-            px1, py1 = 248 + slide_x + nudge, 146
-            d.rounded_rectangle([px0, py0, px1, py1], radius=36, fill=(18, 22, 34, 238), outline=(255, 65, 80, 245), width=4)
-            d.ellipse([px0 + 18, py0 + 18, px0 + 54, py0 + 54], fill=(255, 45, 65, 255))
-            d.polygon([(px0 + 30, py0 + 27), (px0 + 46, py0 + 36), (px0 + 30, py0 + 45)], fill=(255, 255, 255, 255))
-            d.text((px0 + 68, py0 + 16), "LIKE", font=f_like, fill=(255, 255, 255, 255))
+            px0, py0 = 28 + slide_x + nudge, 64
+            px1, py1 = 262 + slide_x + nudge, 136
+            d.rounded_rectangle([px0 - 3, py0 - 3, px1 + 3, py1 + 3], radius=38, fill=(*p_col, 70))
+            d.rounded_rectangle([px0, py0, px1, py1], radius=36, fill=(*bg_col, 240), outline=(*p_col, 255), width=4)
+            # Glowing thumbs/heart icon circle
+            d.ellipse([px0 + 16, py0 + 16, px0 + 54, py0 + 54], fill=(*p_col, 255))
+            d.polygon([(px0 + 29, py0 + 25), (px0 + 46, py0 + 35), (px0 + 29, py0 + 45)], fill=(255, 255, 255, 255))
+            d.text((px0 + 70, py0 + 16), "LIKE", font=f_pill, fill=(255, 255, 255, 255))
             ax = px1 + 10
-            d.polygon([(ax, 84), (ax + 42, 110), (ax, 136), (ax + 10, 110)], fill=(255, 255, 255, 250), outline=(255, 55, 75, 255))
+            d.polygon([(ax, 76), (ax + 42, 100), (ax, 124), (ax + 10, 100)], fill=(*a_col, 250), outline=(*p_col, 255))
 
             fade = 1.0
-            if p < 0.09:
-                fade = (p - 0.03) / 0.06
-            elif p > 0.45:
-                fade = max(0.0, (0.54 - p) / 0.09)
+            if p < 0.07:
+                fade = (p - 0.02) / 0.05
+            elif p > 0.31:
+                fade = max(0.0, (0.38 - p) / 0.07)
             _scale_alpha(im, fade).save(like_path, compress_level=1)
         else:
             blank_like.save(like_path, compress_level=1)
 
-        # 2. SUBSCRIBE POPUP -> CLICK -> SUBSCRIBED + RINGING BELL (Second half of CTA beat)
+        # 2. UNIVERSE-THEMED COMMENT POINTER WITH ANIMATED TYPING DOTS (0.30..0.66)
+        comm_path = os.path.join(comm_dir, f"f_{i:04d}.png")
+        if 0.30 <= p <= 0.66:
+            im = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            in_prog = min(1.0, (p - 0.30) / 0.09)
+            slide_x = int(-85 * ((1.0 - in_prog) ** 3))
+            nudge = int(16 * math.sin(((p - 0.42) / 0.11) * math.pi)) if 0.42 <= p <= 0.53 else 0
+
+            if 0.43 <= p <= 0.61:
+                rip_u = (p - 0.43) / 0.18
+                for ring_off in (0.0, 0.28):
+                    ru = max(0.0, min(1.0, (rip_u - ring_off) / 0.72))
+                    if ru > 0.0:
+                        rad = int(14 + 46 * ru)
+                        ra = int(240 * (1.0 - ru))
+                        cx, cy = 390, 100
+                        d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=(*p_col, ra), width=5)
+
+            px0, py0 = 24 + slide_x + nudge, 64
+            px1, py1 = 334 + slide_x + nudge, 136
+            d.rounded_rectangle([px0 - 3, py0 - 3, px1 + 3, py1 + 3], radius=38, fill=(*a_col, 65))
+            d.rounded_rectangle([px0, py0, px1, py1], radius=36, fill=(*bg_col, 240), outline=(*a_col, 255), width=4)
+            # Speech bubble icon with bouncing typing dots
+            bx, by = px0 + 16, py0 + 16
+            d.rounded_rectangle([bx, by, bx + 42, by + 32], radius=12, fill=(*a_col, 255))
+            d.polygon([(bx + 10, by + 30), (bx + 6, by + 41), (bx + 20, by + 31)], fill=(*a_col, 255))
+            for k in range(3):
+                bob = int(3.0 * math.sin((p * 34.0) + k * 1.4))
+                dx = bx + 11 + k * 10
+                dy = by + 16 + bob
+                d.ellipse([dx - 3, dy - 3, dx + 3, dy + 3], fill=(*bg_col, 255))
+            d.text((px0 + 70, py0 + 16), "COMMENT", font=f_pill, fill=(255, 255, 255, 255))
+            ax = px1 + 10
+            d.polygon([(ax, 76), (ax + 42, 100), (ax, 124), (ax + 10, 100)], fill=(*p_col, 250), outline=(*a_col, 255))
+
+            fade = 1.0
+            if p < 0.35:
+                fade = (p - 0.30) / 0.05
+            elif p > 0.59:
+                fade = max(0.0, (0.66 - p) / 0.07)
+            _scale_alpha(im, fade).save(comm_path, compress_level=1)
+        else:
+            blank_comm.save(comm_path, compress_level=1)
+
+        # 3. UNIVERSE-THEMED SUBSCRIBE (F.A.N.) -> SUBSCRIBED + RINGING BELL (0.54..1.00)
         sub_path = os.path.join(sub_dir, f"f_{i:04d}.png")
-        if p >= 0.42:
+        if p >= 0.54:
             im = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
             d = ImageDraw.Draw(im)
 
-            in_u = min(1.0, (p - 0.42) / 0.12)
+            in_u = min(1.0, (p - 0.54) / 0.11)
             dy = int(72 * ((1.0 - in_u) ** 3))
 
-            clicked = p >= 0.68
-            pressing = 0.65 <= p <= 0.72
+            clicked = p >= 0.76
+            pressing = 0.73 <= p <= 0.79
             shrink = 6 if pressing else 0
 
-            bx0, by0 = 115 + shrink, 38 + dy + shrink // 2
-            bx1, by1 = 565 - shrink, 142 + dy - shrink // 2
+            # Universe mini-badge above subscribe pill
+            tb_tag = d.textbbox((0, 0), brand_lbl, font=f_tag)
+            ttw = tb_tag[2] - tb_tag[0]
+            tx0 = (sw - ttw) // 2 - 20
+            tx1 = (sw + ttw) // 2 + 20
+            d.rounded_rectangle([tx0, 12 + dy, tx1, 46 + dy], radius=16, fill=(*bg_col, 232), outline=(*a_col, 230), width=2)
+            d.text(((sw - ttw) // 2, 17 + dy), brand_lbl, font=f_tag, fill=(*a_col, 255))
 
-            d.rounded_rectangle([bx0 + 4, by0 + 8, bx1 + 4, by1 + 8], radius=50, fill=(0, 0, 0, 130))
+            bx0, by0 = 110 + shrink, 58 + dy + shrink // 2
+            bx1, by1 = 630 - shrink, 162 + dy - shrink // 2
+
+            # Outer universe glow + drop shadow
+            d.rounded_rectangle([bx0 - 6, by0 - 6, bx1 + 6, by1 + 6], radius=54, fill=(*p_col, 72))
+            d.rounded_rectangle([bx0 + 4, by0 + 8, bx1 + 4, by1 + 8], radius=50, fill=(0, 0, 0, 145))
 
             if not clicked:
-                d.rounded_rectangle([bx0, by0, bx1, by1], radius=50, fill=(235, 24, 34, 252), outline=(255, 255, 255, 215), width=3)
-                txt = "SUBSCRIBE"
+                d.rounded_rectangle([bx0, by0, bx1, by1], radius=50, fill=(*p_col, 252), outline=(*a_col, 240), width=4)
+                txt = "SUBSCRIBE TO F.A.N."
                 tb = d.textbbox((0, 0), txt, font=f_sub)
                 tw, th = tb[2] - tb[0], tb[3] - tb[1]
-                d.text(((bx0 + bx1 - tw) // 2, (by0 + by1 - th) // 2 - 6), txt, font=f_sub, fill=(255, 255, 255, 255))
+                d.text(((bx0 + bx1 - tw) // 2, (by0 + by1 - th) // 2 - 5), txt, font=f_sub, fill=(255, 255, 255, 255))
             else:
-                d.rounded_rectangle([bx0, by0, bx1, by1], radius=50, fill=(36, 40, 50, 250), outline=(235, 240, 250, 235), width=3)
+                d.rounded_rectangle([bx0, by0, bx1, by1], radius=50, fill=(*bg_col, 250), outline=(*a_col, 245), width=4)
                 txt = "SUBSCRIBED"
                 tb = d.textbbox((0, 0), txt, font=f_sub)
                 tw, th = tb[2] - tb[0], tb[3] - tb[1]
-                d.text((bx0 + 44, (by0 + by1 - th) // 2 - 6), txt, font=f_sub, fill=(255, 255, 255, 255))
+                d.text((bx0 + 68, (by0 + by1 - th) // 2 - 5), txt, font=f_sub, fill=(255, 255, 255, 255))
 
-                bell_cx = bx1 - 66
+                bell_cx = bx1 - 74
                 bell_cy = (by0 + by1) // 2
-                wiggle = int(4 * math.sin((p - 0.68) * 55.0)) if p < 0.90 else 0
-                bell_col = (255, 206, 56, 255)
+                wiggle = int(5 * math.sin((p - 0.76) * 58.0)) if p < 0.96 else 0
+                bell_col = (*a_col, 255)
                 d.ellipse([bell_cx - 16 + wiggle, bell_cy - 22, bell_cx + 16 + wiggle, bell_cy + 10], fill=bell_col)
                 d.rectangle([bell_cx - 18 + wiggle, bell_cy - 4, bell_cx + 18 + wiggle, bell_cy + 13], fill=bell_col)
                 d.rounded_rectangle([bell_cx - 24 + wiggle, bell_cy + 10, bell_cx + 24 + wiggle, bell_cy + 18], radius=4, fill=bell_col)
                 d.ellipse([bell_cx - 6, bell_cy + 17, bell_cx + 6, bell_cy + 27], fill=bell_col)
-                if 0.70 <= p <= 0.94:
-                    arc_a = int(245 * (1.0 - max(0.0, (p - 0.80) / 0.14)))
-                    d.arc([bell_cx - 34, bell_cy - 26, bell_cx + 34, bell_cy + 26], start=145, end=215, fill=(255, 224, 110, arc_a), width=4)
-                    d.arc([bell_cx - 34, bell_cy - 26, bell_cx + 34, bell_cy + 26], start=325, end=35, fill=(255, 224, 110, arc_a), width=4)
+                if 0.77 <= p <= 0.98:
+                    arc_a = int(245 * (1.0 - max(0.0, (p - 0.85) / 0.13)))
+                    d.arc([bell_cx - 34, bell_cy - 26, bell_cx + 34, bell_cy + 26], start=145, end=215, fill=(*a_col, arc_a), width=4)
+                    d.arc([bell_cx - 34, bell_cy - 26, bell_cx + 34, bell_cy + 26], start=325, end=35, fill=(*a_col, arc_a), width=4)
 
-            if 0.66 <= p <= 0.82:
-                ru = (p - 0.66) / 0.16
-                rad = int(12 + 46 * ru)
+            if 0.74 <= p <= 0.90:
+                ru = (p - 0.74) / 0.16
+                rad = int(14 + 54 * ru)
                 ra = int(240 * (1.0 - ru))
-                cx, cy = 365, 92 + dy
-                d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=(255, 255, 255, ra), width=5)
+                cx, cy = 370, 110 + dy
+                d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=(*a_col, ra), width=5)
 
-            if 0.50 <= p <= 0.84:
-                move_u = min(1.0, (p - 0.50) / 0.15)
+            if 0.60 <= p <= 0.90:
+                move_u = min(1.0, (p - 0.60) / 0.13)
                 ease = 1.0 - ((1.0 - move_u) ** 3)
-                cur_x = int(565 - 200 * ease)
-                cur_y = int(175 - 83 * ease) + dy + (4 if pressing else 0)
-                c_alpha = 255 if p < 0.76 else int(255 * max(0.0, (0.84 - p) / 0.08))
+                cur_x = int(595 - 225 * ease)
+                cur_y = int(195 - 85 * ease) + dy + (4 if pressing else 0)
+                c_alpha = 255 if p < 0.82 else int(255 * max(0.0, (0.90 - p) / 0.08))
                 _draw_cursor(d, cur_x, cur_y, alpha=c_alpha)
 
-            fade = min(1.0, (p - 0.42) / 0.07)
+            fade = min(1.0, (p - 0.54) / 0.06)
             _scale_alpha(im, fade).save(sub_path, compress_level=1)
         else:
             blank_sub.save(sub_path, compress_level=1)
 
-    return os.path.join(like_dir, "f_%04d.png"), os.path.join(sub_dir, "f_%04d.png"), cta_fps
+    return os.path.join(like_dir, "f_%04d.png"), os.path.join(comm_dir, "f_%04d.png"), os.path.join(sub_dir, "f_%04d.png"), cta_fps
 
 
 def _write_cta_sfx_wavs(work_dir):
     sr = 44100
     like_wav = os.path.join(work_dir, "sfx_like.wav")
+    comm_wav = os.path.join(work_dir, "sfx_comment.wav")
     sub_wav = os.path.join(work_dir, "sfx_sub.wav")
 
+    # 1. Crisp LIKE pop
     n1 = int(sr * 0.12)
     frames1 = bytearray()
     for i in range(n1):
@@ -2254,11 +2429,25 @@ def _write_cta_sfx_wavs(work_dir):
         val = int(max(-32767, min(32767, 15000 * env * math.sin(2.0 * math.pi * freq * t))))
         frames1.extend(struct.pack("<h", val))
     with wave.open(like_wav, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sr)
-        wf.writeframes(bytes(frames1))
+        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(bytes(frames1))
 
+    # 2. Double-bubble COMMENT chime
+    nc = int(sr * 0.24)
+    framesc = bytearray()
+    for i in range(nc):
+        t = i / float(sr)
+        sig = 0.0
+        if t < 0.09:
+            sig += 0.55 * math.exp(-t * 32.0) * math.sin(2.0 * math.pi * (640.0 + 220.0 * t * 10.0) * t)
+        if t >= 0.07:
+            dt = t - 0.07
+            sig += 0.65 * math.exp(-dt * 24.0) * math.sin(2.0 * math.pi * (880.0 + 260.0 * dt * 8.0) * dt)
+        val = int(max(-32767, min(32767, 14500 * sig)))
+        framesc.extend(struct.pack("<h", val))
+    with wave.open(comm_wav, "wb") as wf:
+        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(bytes(framesc))
+
+    # 3. SUBSCRIBE click + ringing bell chime
     n2 = int(sr * 0.50)
     frames2 = bytearray()
     for i in range(n2):
@@ -2275,12 +2464,129 @@ def _write_cta_sfx_wavs(work_dir):
         val = int(max(-32767, min(32767, 13000 * sig)))
         frames2.extend(struct.pack("<h", val))
     with wave.open(sub_wav, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sr)
-        wf.writeframes(bytes(frames2))
+        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(bytes(frames2))
 
-    return like_wav, sub_wav
+    return like_wav, comm_wav, sub_wav
+
+
+def _render_marvel_stinger_segment(work_dir, dur, split_s, state, out_mp4):
+    """Render the Steve Rogers 'Fans... Assemble...' ending frame right after the CTA beat on Marvel shorts."""
+    from PIL import ImageFilter
+    bucket_name = os.environ.get("GCS_CLIP_BUCKET", "versewatch-clips-yt-shorts-auto-hub").strip()
+    bg_path, is_vid = None, False
+
+    # Tier 1: Optional custom GCS Steve Rogers clip or still (stingers/steve_rogers_outro.mp4|.jpg|.png)
+    if bucket_name:
+        try:
+            from google.cloud import storage
+            bucket = storage.Client().bucket(bucket_name)
+            for cand in ("stingers/steve_rogers_outro.mp4", "stingers/steve_rogers_outro.mov",
+                         "stingers/steve_rogers_outro.jpg", "stingers/steve_rogers_outro.png"):
+                blob = bucket.blob(cand)
+                if blob.exists():
+                    ext = os.path.splitext(cand)[1].lower()
+                    bg_path = os.path.join(work_dir, f"steve_custom{ext}")
+                    blob.download_to_filename(bg_path)
+                    is_vid = ext in (".mp4", ".mov")
+                    print(f"[MARVEL STINGER VISUAL] Loaded gs://{bucket_name}/{cand}", flush=True)
+                    break
+        except Exception as e:
+            print(f"[MARVEL STINGER GCS VISUAL SKIP] {e}", flush=True)
+
+    # Tier 2: Verified real TMDB still of Steve Rogers / Captain America
+    if not bg_path:
+        try:
+            assets = _fetch_tmdb_assets_for_entity("Captain America: The Winter Soldier")
+            stills = assets.get("stills", [])[:5]
+            cands = []
+            for k, u in enumerate(stills):
+                try:
+                    rr = requests.get(u, timeout=(4, 7))
+                    if rr.status_code == 200 and len(rr.content) > 15000:
+                        cp = os.path.join(work_dir, f"steve_cand_{k}.jpg")
+                        _frame_image_9x16(rr.content, cp)
+                        cands.append(cp)
+                except Exception:
+                    continue
+            if cands:
+                picked = _vision_pick_best_image(
+                    cands, "Steve Rogers Captain America",
+                    "Steve Rogers Captain America standing ready in battle for Fans Assemble", state, min_score=6
+                )
+                if picked:
+                    bg_path = picked
+                    print("[MARVEL STINGER VISUAL] Loaded Vision-verified TMDB Steve Rogers frame", flush=True)
+        except Exception as e:
+            print(f"[MARVEL STINGER TMDB SKIP] {e}", flush=True)
+
+    # Tier 3: Dramatic battle-scarred Captain America vibranium shield in Endgame embers (zero AI humans)
+    if not bg_path:
+        bg_path = os.path.join(work_dir, "steve_shield_fallback.jpg")
+        try:
+            _call_cf_flux_v18_1(
+                "epic live-action Avengers Endgame close-up of Captain America's battle-scarred cracked vibranium star shield resting on stormy dark battlefield ground with glowing golden dimensional portal sparks drifting through rain and smoke, IMAX anamorphic lens, dramatic crimson and gold rim lighting, no text",
+                bg_path, state=state
+            )
+            print("[MARVEL STINGER VISUAL] Generated Endgame vibranium shield fallback frame", flush=True)
+        except Exception:
+            im_fb = Image.new("RGB", (VIDEO_W, VIDEO_H), (14, 16, 28))
+            im_fb.save(bg_path, quality=92)
+
+    # Render dramatic two-stage text overlays: "FANS..." then "ASSEMBLE."
+    p1_png = os.path.join(work_dir, "stinger_p1.png")
+    p2_png = os.path.join(work_dir, "stinger_p2.png")
+    f_big = _load_font(104)
+    f_sub_brand = _load_font(30)
+
+    def _draw_glow_text(base_im, text, y_pos, font, fill_col, glow_col):
+        d_tmp = ImageDraw.Draw(base_im)
+        tb = d_tmp.textbbox((0, 0), text, font=font)
+        tw = tb[2] - tb[0]
+        tx = (VIDEO_W - tw) // 2
+        glow = Image.new("RGBA", base_im.size, (0, 0, 0, 0))
+        dg = ImageDraw.Draw(glow)
+        dg.text((tx, y_pos), text, font=font, fill=(*glow_col, 220))
+        glow = glow.filter(ImageFilter.GaussianBlur(radius=14))
+        base_im = Image.alpha_composite(base_im, glow)
+        d_fin = ImageDraw.Draw(base_im)
+        d_fin.text((tx + 4, y_pos + 5), text, font=font, fill=(0, 0, 0, 230))
+        d_fin.text((tx, y_pos), text, font=font, fill=(*fill_col, 255))
+        return base_im
+
+    ov1 = Image.new("RGBA", (VIDEO_W, VIDEO_H), (0, 0, 0, 0))
+    d1 = ImageDraw.Draw(ov1)
+    for y in range(1180, VIDEO_H, 4):
+        u = (y - 1180) / float(VIDEO_H - 1180)
+        d1.rectangle([0, y, VIDEO_W, min(VIDEO_H, y + 4)], fill=(6, 8, 16, int(205 * (u ** 1.2))))
+    ov1 = _draw_glow_text(ov1, "FANS...", 1290, f_big, (255, 255, 255), (212, 32, 46))
+    ov1.save(p1_png)
+
+    ov2 = Image.new("RGBA", (VIDEO_W, VIDEO_H), (0, 0, 0, 0))
+    ov2 = _draw_glow_text(ov2, "ASSEMBLE.", 1410, f_big, (255, 212, 74), (225, 42, 48))
+    ov2 = _draw_glow_text(ov2, "FANS ASSEMBLE NETWORK  •  F.A.N.", 1555, f_sub_brand, (235, 240, 252), (0, 0, 0))
+    ov2.save(p2_png)
+
+    nf_s = max(1, int(round(dur * FPS)))
+    inputs = ["-i", bg_path, "-loop", "1", "-t", f"{dur:.3f}", "-i", p1_png, "-loop", "1", "-t", f"{dur:.3f}", "-i", p2_png]
+    if is_vid:
+        base_f = f"[0:v]setpts=PTS-STARTPTS,fps={FPS},scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,crop={VIDEO_W}:{VIDEO_H},tpad=stop_mode=clone:stop_duration=3,setsar=1,format=rgba[base]"
+    else:
+        base_f = f"[0:v]{_motion_expr('zoom_in', nf_s)},format=rgba[base]"
+
+    sp = max(0.25, min(dur - 0.35, float(split_s or dur * 0.45)))
+    fc = [
+        base_f,
+        "[base][1:v]overlay=0:0[s1]",
+        f"[s1][2:v]overlay=0:0:enable='gte(t,{sp:.3f})'[s2]",
+        "[s2]format=yuv420p[vout]",
+    ]
+    subprocess.run([
+        "ffmpeg", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", "[vout]",
+        "-r", str(FPS), "-video_track_timescale", "90000",
+        "-c:v", "libx264", "-profile:v", "high", "-preset", "veryfast", "-crf", "18",
+        "-pix_fmt", "yuv420p", "-t", f"{dur:.3f}", out_mp4
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return out_mp4
 
 
 def _motion_expr(motion, nf):
@@ -2381,6 +2687,14 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     ai_pct = 100 - real_pct
     print(f"[TIMING] visuals_fetched={t_fetch:.1f}s | real={real_pct}% ai={ai_pct}% -> {visual_report}", flush=True)
 
+    universe_slug = script.get("_universe_slug", "default")
+    logo_titles = [
+        script.get("_upcoming_title", ""),
+        script.get("tmdb_search_title", ""),
+        beats[0].get("beat_tmdb_title", "") if beats else "",
+    ]
+    beat0_logo_png = _fetch_tmdb_logo_png(logo_titles, work_dir)
+
     seg_paths = []
     for idx, (b, dur, (media_path, is_video, _)) in enumerate(zip(beats, beat_durs, resolved)):
         seg_mp4 = os.path.join(work_dir, f"seg_{idx:02d}.mp4")
@@ -2411,20 +2725,34 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
             fc.append("[base][1:v]overlay=0:0[c1]")
             curr = "c1"
 
-        # Add bottom gradient vignette + animated Like pointer + Subscribe->Subscribed popup on final CTA beat
+        # Frame 0 official movie/series logo overlay (top-center scroll-stopper)
+        if idx == 0 and beat0_logo_png:
+            inputs.extend(["-loop", "1", "-t", f"{dur:.3f}", "-i", beat0_logo_png])
+            logo_dur = min(dur, 3.2)
+            fade_st = max(0.35, logo_dur - 0.35)
+            fc.append(f"[{next_in}:v]format=rgba,fade=t=out:st={fade_st:.3f}:d=0.35:alpha=1[b0logo]")
+            fc.append(f"[{curr}][b0logo]overlay=(W-w)/2:145:enable='lte(t,{logo_dur:.3f})'[clogo]")
+            curr = "clogo"
+            next_in += 1
+
+        # Universe-themed Like + Comment + Subscribe (F.A.N.) animations on final CTA beat
         if idx == last_idx:
             scrim_png = os.path.join(work_dir, "cta_scrim.png")
             _render_cta_bottom_scrim(scrim_png)
-            like_pat, sub_pat, cta_fps = _render_cta_overlays(work_dir, dur, cta_fps=20)
+            like_pat, comm_pat, sub_pat, cta_fps = _render_cta_overlays(
+                work_dir, dur, cta_fps=20, universe_slug=universe_slug
+            )
             inputs.extend([
                 "-loop", "1", "-t", f"{dur:.3f}", "-i", scrim_png,
                 "-framerate", str(cta_fps), "-i", like_pat,
+                "-framerate", str(cta_fps), "-i", comm_pat,
                 "-framerate", str(cta_fps), "-i", sub_pat,
             ])
             fc.append(f"[{curr}][{next_in}:v]overlay=0:0[cs]")
-            fc.append(f"[cs][{next_in + 1}:v]overlay=590:930:eof_action=pass[ct1]")
-            fc.append(f"[ct1][{next_in + 2}:v]overlay=200:1310:eof_action=pass[ct2]")
-            curr = "ct2"
+            fc.append(f"[cs][{next_in + 1}:v]overlay=575:875:eof_action=pass[ct1]")
+            fc.append(f"[ct1][{next_in + 2}:v]overlay=505:1055:eof_action=pass[ct2]")
+            fc.append(f"[ct2][{next_in + 3}:v]overlay=170:1295:eof_action=pass[ct3]")
+            curr = "ct3"
 
         fc.append(f"[{curr}]format=yuv420p[vout]")
         subprocess.run([
@@ -2435,6 +2763,15 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
         ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         seg_paths.append(seg_mp4)
 
+    # Marvel-exclusive Steve Rogers "Fans... Assemble..." stinger right after the CTA beat
+    stinger_info = script.get("_marvel_stinger") or {}
+    if script.get("_is_marvel") and float(stinger_info.get("dur") or 0.0) > 0.4:
+        stinger_mp4 = os.path.join(work_dir, "seg_marvel_stinger.mp4")
+        _render_marvel_stinger_segment(
+            work_dir, float(stinger_info["dur"]), float(stinger_info.get("split_s") or 1.0), state, stinger_mp4
+        )
+        seg_paths.append(stinger_mp4)
+
     concat_txt = os.path.join(work_dir, "vid_concat.txt")
     with open(concat_txt, "w", encoding="utf-8") as vf:
         for sp in seg_paths:
@@ -2442,19 +2779,21 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
 
     sfx_ok = False
     try:
-        like_wav, sub_wav = _write_cta_sfx_wavs(work_dir)
+        like_wav, comm_wav, sub_wav = _write_cta_sfx_wavs(work_dir)
         cta_start = sum(beat_durs[:-1]) if len(beat_durs) > 1 else 0.0
         last_dur = beat_durs[-1] if beat_durs else 3.0
-        like_ms = max(0, int(round((cta_start + last_dur * 0.24) * 1000)))
-        sub_ms = max(0, int(round((cta_start + last_dur * 0.67) * 1000)))
+        like_ms = max(0, int(round((cta_start + last_dur * 0.17) * 1000)))
+        comm_ms = max(0, int(round((cta_start + last_dur * 0.45) * 1000)))
+        sub_ms = max(0, int(round((cta_start + last_dur * 0.76) * 1000)))
         afc = (
             f"[2:a]aformat=channel_layouts=stereo,volume=0.28,adelay={like_ms}|{like_ms}[s1];"
-            f"[3:a]aformat=channel_layouts=stereo,volume=0.26,adelay={sub_ms}|{sub_ms}[s2];"
-            f"[1:a][s1][s2]amix=inputs=3:duration=first:dropout_transition=0:normalize=0[aout]"
+            f"[3:a]aformat=channel_layouts=stereo,volume=0.28,adelay={comm_ms}|{comm_ms}[s2];"
+            f"[4:a]aformat=channel_layouts=stereo,volume=0.26,adelay={sub_ms}|{sub_ms}[s3];"
+            f"[1:a][s1][s2][s3]amix=inputs=4:duration=first:dropout_transition=0:normalize=0[aout]"
         )
         subprocess.run([
             "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
-            "-i", mixed_m4a, "-i", like_wav, "-i", sub_wav,
+            "-i", mixed_m4a, "-i", like_wav, "-i", comm_wav, "-i", sub_wav,
             "-filter_complex", afc, "-map", "0:v", "-map", "[aout]",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_mp4
         ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -2468,5 +2807,5 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
             "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "copy", "-movflags", "+faststart", final_mp4
         ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    print(f"[TIMING] total_video_compose={time.time() - t0:.1f}s | cta_sfx={sfx_ok}", flush=True)
+    print(f"[TIMING] total_video_compose={time.time() - t0:.1f}s | cta_sfx={sfx_ok} | logo={bool(beat0_logo_png)} | universe={universe_slug}", flush=True)
     return visual_report, real_pct, ai_pct, newly_used_media

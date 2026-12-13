@@ -11,7 +11,52 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 from google.cloud import texttospeech
 
-HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; Frame616AudioBot/3.3)"}
+HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; FansAssembleAudioBot/19.0)"}
+GCS_BGM_BUCKET = os.environ.get("GCS_CLIP_BUCKET", "versewatch-clips-yt-shorts-auto-hub").strip()
+
+# 22-Universe priority matcher (specific universes checked before broad ones)
+UNIVERSE_BGM_REGISTRY = [
+    ("spiderverse", [r"spider[-\s]?verse", r"miles\s+morales", r"gwen\s+stacy", r"miguel\s+o'?hara", r"prowler"], "Across the Spider-Verse Daniel Pemberton"),
+    ("atla", [r"last\s+airbender", r"\baang\b", r"\bzuko\b", r"\bkatara\b", r"\btoph\b", r"fire\s+nation", r"airbender", r"\bkorra\b"], "Avatar The Last Airbender Jeremy Zuckerman"),
+    ("avatar_pandora", [r"\bpandora\b", r"na'?vi", r"jake\s+sully", r"\bneytiri\b", r"\beywa\b", r"fire\s+and\s+ash", r"way\s+of\s+water", r"james\s+cameron", r"\bavatar\b"], "Avatar James Horner"),
+    ("got_westeros", [r"game\s+of\s+thrones", r"house\s+of\s+the\s+dragon", r"seven\s+kingdoms", r"\bwesteros\b", r"targaryen", r"\bdunk\b", r"iron\s+throne", r"valyria", r"rhaenyra", r"daemon", r"aemond", r"jon\s+snow", r"daenerys", r"winterfell", r"night\s+king", r"lannister"], "Main Title Game of Thrones Ramin Djawadi"),
+    ("mcu", [r"\bmarvel\b", r"\bmcu\b", r"avengers", r"endgame", r"doomsday", r"secret\s+wars", r"doctor\s+doom", r"spider[-\s]?man", r"brand\s+new\s+day", r"doctor\s+strange", r"multiverse\s+of\s+madness", r"\bloki\b", r"deadpool", r"wolverine", r"x[-\s]?men", r"fantastic\s+four", r"galactus", r"steve\s+rogers", r"captain\s+america", r"iron\s+man", r"tony\s+stark", r"\bthor\b", r"\bhulk\b", r"scarlet\s+witch", r"\bwanda\b", r"daredevil", r"punisher", r"thunderbolts", r"\bsentry\b", r"black\s+panther", r"wakanda", r"\bvenom\b", r"\bkang\b", r"\bthanos\b", r"earth[-\s]?616", r"\btva\b", r"shang[-\s]?chi", r"moon\s+knight"], "Portals Avengers Endgame Alan Silvestri"),
+    ("harry_potter", [r"harry\s+potter", r"hogwarts", r"wizarding", r"dumbledore", r"voldemort", r"hermione", r"\bsnape\b", r"horcrux", r"slytherin", r"gryffindor", r"hagrid", r"deathly\s+hallows", r"fantastic\s+beasts", r"azkaban"], "Hedwig Theme Harry Potter John Williams"),
+    ("star_wars", [r"star\s+wars", r"\bjedi\b", r"\bsith\b", r"\bvader\b", r"skywalker", r"mandalorian", r"\bgrogu\b", r"\bahsoka\b", r"lightsaber", r"starfighter", r"palpatine", r"kenobi", r"\bandor\b", r"death\s+star", r"clone\s+wars"], "Star Wars Main Title John Williams"),
+    ("dcu", [r"dc\s+universe", r"\bdcu\b", r"batman", r"\bgotham\b", r"superman", r"krypton", r"lanterns", r"green\s+lantern", r"\bjoker\b", r"supergirl", r"wonder\s+woman", r"darkseid", r"lex\s+luthor", r"clayface", r"justice\s+league", r"arkham", r"bruce\s+wayne", r"clark\s+kent", r"man\s+of\s+tomorrow"], "The Batman Michael Giacchino"),
+    ("monsterverse", [r"monsterverse", r"godzilla", r"\bkong\b", r"supernova", r"spacegodzilla", r"\bmonarch\b", r"hollow\s+earth", r"ghidorah", r"mothra", r"\brodan\b", r"destoroyah", r"mechagodzilla", r"skull\s+island", r"\bshimo\b", r"skar\s+king"], "Godzilla Bear McCreary"),
+    ("dune", [r"\bdune\b", r"arrakis", r"atreides", r"sandworm", r"shai[-\s]?hulud", r"fremen", r"bene\s+gesserit", r"harkonnen", r"\bchani\b", r"kwisatz", r"stilgar"], "Dune Hans Zimmer"),
+    ("lotr", [r"lord\s+of\s+the\s+rings", r"middle[-\s]?earth", r"\bgollum\b", r"\bsauron\b", r"rings\s+of\s+power", r"gandalf", r"\bfrodo\b", r"aragorn", r"\bmordor\b", r"\bhobbit\b", r"one\s+ring", r"galadriel"], "Lord of the Rings Howard Shore"),
+    ("stranger_things", [r"stranger\s+things", r"hawkins", r"upside\s+down", r"\bvecna\b", r"mind\s+flayer", r"demogorgon", r"\beleven\b", r"henry\s+creel"], "Stranger Things Kyle Dixon"),
+    ("wednesday", [r"wednesday", r"addams\s+family", r"nevermore", r"morticia"], "Wednesday Danny Elfman"),
+    ("one_piece", [r"one\s+piece", r"\bluffy\b", r"straw\s+hat", r"grand\s+line", r"\bzoro\b", r"devil\s+fruit", r"\bshanks\b", r"joy\s+boy", r"marineford"], "One Piece Sonya Belousova"),
+    ("demon_slayer", [r"demon\s+slayer", r"kimetsu", r"tanjiro", r"nezuko", r"hashira", r"\bmuzan\b", r"infinity\s+castle", r"akaza", r"nichirin", r"rengoku"], "Demon Slayer Yuki Kajiura"),
+    ("sonic", [r"\bsonic\b", r"shadow\s+the\s+hedgehog", r"knuckles", r"eggman", r"robotnik", r"chaos\s+emerald"], "Sonic the Hedgehog Tom Holkenborg"),
+    ("minecraft", [r"minecraft", r"creeper", r"\bnether\b", r"ender\s+dragon", r"enderman", r"overworld"], "Minecraft C418"),
+    ("nintendo", [r"nintendo", r"\bzelda\b", r"hyrule", r"ganondorf", r"triforce", r"\bmario\b", r"\bluigi\b", r"\bbowser\b", r"donkey\s+kong"], "Super Mario Bros Movie Brian Tyler"),
+    ("pixar", [r"\bpixar\b", r"toy\s+story", r"buzz\s+lightyear", r"incredibles", r"\bcoco\b", r"inside\s+out", r"monsters\s+inc", r"finding\s+nemo", r"wall[-\s]?e", r"ratatouille", r"hoppers"], "The Incredibles Michael Giacchino"),
+    ("dreamworks", [r"dreamworks", r"\bshrek\b", r"puss\s+in\s+boots", r"how\s+to\s+train\s+your\s+dragon", r"\bhttyd\b", r"toothless", r"hiccup", r"kung\s+fu\s+panda", r"wild\s+robot"], "Test Drive How to Train Your Dragon John Powell"),
+    ("disney", [r"\bdisney\b", r"\bfrozen\b", r"\belsa\b", r"lion\s+king", r"\bmufasa\b", r"\bmoana\b", r"zootopia", r"pirates\s+of\s+the\s+caribbean", r"jack\s+sparrow", r"encanto", r"\btron\b"], "Pirates of the Caribbean Hans Zimmer"),
+    ("nostalgia_reboots", [r"jumanji", r"ice\s+age", r"simpsons", r"\bbluey\b", r"nostalgia"], "Jumanji Henry Jackman"),
+]
+
+_UNIVERSE_OST_MAP = {slug: ost for slug, _, ost in UNIVERSE_BGM_REGISTRY}
+
+
+def detect_universe_slug(*texts):
+    blob = " ".join(str(t or "") for t in texts).lower()
+    for slug, patterns, _ in UNIVERSE_BGM_REGISTRY:
+        for pat in patterns:
+            if re.search(pat, blob, flags=re.IGNORECASE):
+                return slug
+    return "default"
+
+
+def is_marvel_universe(universe_slug, *texts):
+    if universe_slug in ("mcu", "spiderverse"):
+        return True
+    blob = " ".join(str(t or "") for t in texts).lower()
+    return bool(re.search(r"\b(marvel|mcu|avengers|spider[-\s]?man|spider[-\s]?verse|x[-\s]?men|deadpool|wolverine|fantastic\s+four|loki|doctor\s+strange|captain\s+america|steve\s+rogers|iron\s+man|thor|doom)\b", blob))
 
 
 def _clean_for_tts(text):
@@ -19,6 +64,7 @@ def _clean_for_tts(text):
     s = re.sub(r"\bDCU\b", "D.C.U.", s)
     s = re.sub(r"\bHBO\b", "H.B.O.", s)
     s = re.sub(r"\bTVA\b", "T.V.A.", s)
+    s = re.sub(r"\bF\.A\.N\.?\b", "Fans Assemble Network", s)
     s = re.sub(r"\bRDJ\b", "Robert Downey Junior", s)
     return s.strip()
 
@@ -37,49 +83,106 @@ def _write_wav(path, samples, sr=44100, peak=0.75):
         wf.writeframes(buf)
 
 
+def _prepare_bgm_wav(src_audio, out_wav):
+    """Loop/trim any BGM track smoothly to 64s stereo 44.1kHz WAV with clean EQ."""
+    cdur = get_duration(src_audio)
+    if cdur >= 58.0:
+        subprocess.run([
+            "ffmpeg", "-y", "-i", src_audio, "-t", "64",
+            "-vn", "-ar", "44100", "-ac", "2",
+            "-af", "highpass=f=55,lowpass=f=6800,afade=t=in:st=0:d=0.6",
+            out_wav,
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=16)
+    elif cdur >= 16.0:
+        seg = max(14.0, min(28.0, cdur - 0.5))
+        fc = (
+            f"[0:a]atrim=0:{seg:.2f},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.6[a1];"
+            f"[0:a]atrim=0:{seg:.2f},asetpts=PTS-STARTPTS[a2];"
+            f"[0:a]atrim=0:{seg:.2f},asetpts=PTS-STARTPTS[a3];"
+            f"[a1][a2]acrossfade=d=1.8:c1=tri:c2=tri[a12];"
+            f"[a12][a3]acrossfade=d=1.8:c1=tri:c2=tri,"
+            f"highpass=f=55,lowpass=f=6800,atrim=0:64,asetpts=PTS-STARTPTS[out]"
+        )
+        subprocess.run([
+            "ffmpeg", "-y", "-i", src_audio,
+            "-filter_complex", fc, "-map", "[out]",
+            "-vn", "-ar", "44100", "-ac", "2", out_wav,
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=16)
+    else:
+        subprocess.run([
+            "ffmpeg", "-y", "-stream_loop", "6", "-i", src_audio, "-t", "64",
+            "-vn", "-ar", "44100", "-ac", "2",
+            "-af", "highpass=f=55,lowpass=f=6800,afade=t=in:st=0:d=0.6",
+            out_wav,
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=16)
+    return os.path.exists(out_wav) and os.path.getsize(out_wav) > 200000
+
+
+def _fetch_bgm_from_gcs_vault(universe_slug, out_wav, work_dir):
+    """Tier 1: Load user-uploaded universe BGM from gs://<bucket>/bgm/<slug>.(mp3|m4a|wav)."""
+    if not GCS_BGM_BUCKET or not universe_slug or universe_slug == "default":
+        return False
+    try:
+        from google.cloud import storage
+        client = storage.Client()
+        bucket = client.bucket(GCS_BGM_BUCKET)
+        candidates = [
+            f"bgm/{universe_slug}.mp3",
+            f"bgm/{universe_slug}.m4a",
+            f"bgm/{universe_slug}.wav",
+        ]
+        # Also allow prefix match if user uploads multiple variants like bgm/mcu_endgame.mp3
+        found_blob = None
+        for path in candidates:
+            b = bucket.blob(path)
+            if b.exists():
+                found_blob = b
+                break
+        if found_blob is None:
+            pref_blobs = [
+                b for b in bucket.list_blobs(prefix=f"bgm/{universe_slug}")
+                if b.name.lower().endswith((".mp3", ".m4a", ".wav"))
+            ]
+            if pref_blobs:
+                found_blob = random.choice(pref_blobs)
+        if found_blob is None:
+            return False
+        ext = os.path.splitext(found_blob.name)[1] or ".mp3"
+        local_raw = os.path.join(work_dir, f"gcs_bgm_{universe_slug}{ext}")
+        found_blob.download_to_filename(local_raw)
+        if _prepare_bgm_wav(local_raw, out_wav):
+            print(f"[BGM GCS-VAULT] Loaded gs://{GCS_BGM_BUCKET}/{found_blob.name} (universe={universe_slug})", flush=True)
+            return True
+    except Exception as e:
+        print(f"[BGM GCS-VAULT SKIP] universe={universe_slug}: {e}", flush=True)
+    return False
+
+
 _BGM_REJECT_RE = re.compile(
-    r"\b(feat\.|ft\.|metallica|rock|metal|guitar|remix|karaoke|ringtone|podcast|dialogue|interview|8-bit|lullaby|vocal|singer|pop|rap|hip\s*hop|parody|tik\s*tok|version|pt\.\s*2)\b",
+    r"\b(feat\.|ft\.|metallica|rock|metal|guitar|remix|karaoke|ringtone|podcast|dialogue|interview|8-bit|lullaby|vocal|singer|pop|rap|hip\s*hop|parody|tik\s*tok|pt\.\s*2)\b",
     flags=re.IGNORECASE,
 )
 
 
-def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
-    """Fetch official movie/series instrumental soundtrack preview via Apple iTunes Search API (0 keys, never expires)."""
-    print(f"[BGM MODE] music_mode={music_mode!r} query={base_query!r}", flush=True)
-    if (music_mode or "").upper() != "ICONIC_OST":
+def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir, universe_slug="default"):
+    """Tier 2: Fetch universe-matched official soundtrack preview via Apple iTunes Search API."""
+    print(f"[BGM MODE] universe={universe_slug!r} music_mode={music_mode!r} query={base_query!r}", flush=True)
+    if (music_mode or "").upper() in ("CC_ONLY", "SYNTH_ONLY"):
         return False
+
+    curated_q = _UNIVERSE_OST_MAP.get(universe_slug, "")
     q_base = re.sub(r"[^A-Za-z0-9\s:&'-]+", " ", (base_query or "").strip()).strip()
-    if not q_base:
+    queries = []
+    if curated_q:
+        # Enforce universe iconic themes first (e.g. Endgame for MCU, Main Title GoT for all Westeros shows)
+        queries.append(curated_q)
+        queries.append(f"{curated_q} soundtrack")
+    if q_base and q_base.lower() not in (curated_q or "").lower():
+        queries.extend([f"{q_base} original motion picture soundtrack", f"{q_base} soundtrack"])
+    if not queries:
         return False
 
-    # Map unreleased sequels/spin-offs to their released franchise soundtracks on Apple iTunes
-    franchise_roots = [
-        (("jumanji",), "Jumanji Henry Jackman"),
-        (("godzilla", "kong", "supernova", "monsterverse"), "Godzilla x Kong"),
-        (("dune", "arrakis", "atreides"), "Dune Hans Zimmer"),
-        (("avengers", "doomsday", "secret wars", "doctor doom"), "Avengers Alan Silvestri"),
-        (("spider-man", "spiderman", "brand new day", "venom"), "Spider-Man Michael Giacchino"),
-        (("harry potter", "hogwarts", "wizarding"), "Harry Potter John Williams"),
-        (("batman", "gotham"), "The Batman Michael Giacchino"),
-        (("superman", "man of tomorrow"), "Superman Hans Zimmer"),
-        (("star wars", "starfighter", "mandalorian"), "Star Wars John Williams"),
-        (("house of the dragon", "game of thrones", "targaryen", "dunk"), "House of the Dragon Ramin Djawadi"),
-        (("stranger things", "hawkins"), "Stranger Things Kyle Dixon"),
-        (("lord of the rings", "gollum"), "Lord of the Rings Howard Shore"),
-        (("avatar",), "Avatar James Horner"),
-        (("deadpool", "wolverine"), "Deadpool Wolverine"),
-        (("loki",), "Loki Natalie Holt"),
-    ]
-    q_low = q_base.lower()
-    root_q = next((fq for kws, fq in franchise_roots if any(k in q_low for k in kws)), "")
-
-    queries = [f"{q_base} original motion picture soundtrack", f"{q_base} soundtrack"]
-    if root_q and root_q.lower() not in q_low:
-        queries.extend([f"{root_q} original motion picture soundtrack", f"{root_q} soundtrack"])
-    else:
-        queries.append(f"{q_base} theme")
     best_url, best_score, best_label = None, -1, ""
-
     for sq in queries:
         try:
             r = requests.get(
@@ -103,15 +206,15 @@ def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
                     continue
 
                 score = 0
-                if genre.lower() in ("soundtrack", "classical", "instrumental", "tv soundtrack"):
+                if genre.lower() in ("soundtrack", "classical", "instrumental", "tv soundtrack", "anime"):
                     score += 35
-                if any(k in blob.lower() for k in ("soundtrack", "score", "motion picture", "theme", "suite", "main title")):
+                if any(k in blob.lower() for k in ("soundtrack", "score", "motion picture", "theme", "suite", "main title", "endgame", "portals")):
                     score += 25
-                if any(k in tname.lower() for k in ("theme", "suite", "main title", "end credits", "overture", "portal", "destiny")):
-                    score += 15
-                q_toks = {w.lower() for w in re.findall(r"[A-Za-z0-9]{3,}", q_base) if w.lower() not in ("the", "and", "part", "movie", "series")}
+                if any(k in tname.lower() for k in ("theme", "suite", "main title", "end credits", "overture", "portal", "avengers", "hedwig")):
+                    score += 18
+                q_toks = {w.lower() for w in re.findall(r"[A-Za-z0-9]{3,}", sq) if w.lower() not in ("the", "and", "part", "movie", "series", "soundtrack", "original", "motion", "picture")}
                 b_toks = {w.lower() for w in re.findall(r"[A-Za-z0-9]{3,}", blob)}
-                score += len(q_toks & b_toks) * 12
+                score += len(q_toks & b_toks) * 14
 
                 if score > best_score:
                     best_score = score
@@ -119,7 +222,7 @@ def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
                     best_label = f"{aname} - {tname} ({cname})"
         except Exception:
             continue
-        if best_score >= 60:
+        if best_score >= 65:
             break
 
     if not best_url or best_score < 25:
@@ -132,31 +235,8 @@ def _fetch_movie_bgm_itunes(base_query, music_mode, out_wav, work_dir):
             return False
         with open(tmp_m4a, "wb") as fp:
             fp.write(rr.content)
-
-        cdur = get_duration(tmp_m4a)
-        if cdur >= 16.0:
-            seg = max(14.0, min(28.0, cdur - 0.5))
-            fc = (
-                f"[0:a]atrim=0:{seg:.2f},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.6[a1];"
-                f"[0:a]atrim=0:{seg:.2f},asetpts=PTS-STARTPTS[a2];"
-                f"[a1][a2]acrossfade=d=2.0:c1=tri:c2=tri,"
-                f"highpass=f=65,lowpass=f=5600,atrim=0:64,asetpts=PTS-STARTPTS[out]"
-            )
-            subprocess.run([
-                "ffmpeg", "-y", "-i", tmp_m4a,
-                "-filter_complex", fc, "-map", "[out]",
-                "-vn", "-ar", "44100", "-ac", "2", out_wav,
-            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=14)
-        else:
-            subprocess.run([
-                "ffmpeg", "-y", "-stream_loop", "4", "-i", tmp_m4a, "-t", "64",
-                "-vn", "-ar", "44100", "-ac", "2",
-                "-af", "highpass=f=65,lowpass=f=5600,afade=t=in:st=0:d=0.6",
-                out_wav,
-            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=14)
-
-        if os.path.exists(out_wav) and os.path.getsize(out_wav) > 200000:
-            print(f"[BGM AUTO-ITUNES] Loaded '{best_label}' (score={best_score})", flush=True)
+        if _prepare_bgm_wav(tmp_m4a, out_wav):
+            print(f"[BGM AUTO-ITUNES] Loaded '{best_label}' (universe={universe_slug}, score={best_score})", flush=True)
             return True
     except Exception as e:
         print(f"[BGM ITUNES SKIP] {e}", flush=True)
@@ -169,7 +249,6 @@ _PROVEN_CINEMA_PIANO_STRINGS = [
 
 
 def _fetch_bgm_internet_archive(theme, out_wav, work_dir):
-    """Fetch emotional mystery piano & orchestral strings CC music matching OMBIPzj8Jw4's clean cinema vibe."""
     mood_queries = {
         "marvel_epic": "cinematic emotional piano strings orchestral",
         "dragon_fantasy": "dark cello piano fantasy orchestral",
@@ -229,7 +308,6 @@ def _fetch_bgm_internet_archive(theme, out_wav, work_dir):
     except Exception as e:
         print(f"[BGM IA SEARCH SKIP] {e}", flush=True)
 
-    # Proven fast fallback: the exact OMBIPzj8Jw4 emotional piano + strings track
     for ident, fname in _PROVEN_CINEMA_PIANO_STRINGS:
         try:
             if _download_and_prepare(ident, fname, start_ss="00:00:12"):
@@ -237,7 +315,6 @@ def _fetch_bgm_internet_archive(theme, out_wav, work_dir):
         except Exception as e:
             print(f"[BGM IA FALLBACK SKIP] {ident}: {e}", flush=True)
     return False
-
 
 
 def _synth_smooth_cinematic_pad(out_wav, theme="mystery_dark", sr=44100):
@@ -280,10 +357,12 @@ def _synth_soft_sub_hit(out_wav, sr=44100):
     _write_wav(out_wav, vals, sr, peak=0.65)
 
 
-def auto_resolve_movie_music(music_query, theme, music_mode, work_dir):
+def auto_resolve_movie_music(music_query, theme, music_mode, work_dir, universe_slug="default"):
     bgm_wav = os.path.join(work_dir, "auto_bgm.wav")
-    if _fetch_movie_bgm_itunes(music_query, music_mode, bgm_wav, work_dir):
-        bgm_source = "itunes_official_ost"
+    if _fetch_bgm_from_gcs_vault(universe_slug, bgm_wav, work_dir):
+        bgm_source = f"gcs_bgm:{universe_slug}"
+    elif _fetch_movie_bgm_itunes(music_query, music_mode, bgm_wav, work_dir, universe_slug=universe_slug):
+        bgm_source = f"itunes_ost:{universe_slug}"
     elif _fetch_bgm_internet_archive(theme, bgm_wav, work_dir):
         bgm_source = "internet_archive_orchestral"
     else:
@@ -321,11 +400,69 @@ def _synth_line(text, voice_name, pause_ms, raw_mp3, trimmed_wav):
     return get_duration(trimmed_wav)
 
 
-def build_audio_track(beats, cfg, music_theme, music_query, work_dir):
+def _build_marvel_stinger_audio(voice_name, work_dir):
+    """Build the Steve Rogers 'Fans... Assemble...' ending stinger audio (GCS custom clip or epic TTS)."""
+    stinger_wav = os.path.join(work_dir, "marvel_stinger.wav")
+
+    # Tier 1: Optional user-uploaded custom voice clip in GCS (stingers/fans_assemble.mp3 or .wav)
+    if GCS_BGM_BUCKET:
+        try:
+            from google.cloud import storage
+            bucket = storage.Client().bucket(GCS_BGM_BUCKET)
+            for cand in ("stingers/fans_assemble.mp3", "stingers/fans_assemble.wav", "stingers/fans_assemble.m4a"):
+                blob = bucket.blob(cand)
+                if blob.exists():
+                    raw_c = os.path.join(work_dir, "custom_stinger" + os.path.splitext(cand)[1])
+                    blob.download_to_filename(raw_c)
+                    subprocess.run([
+                        "ffmpeg", "-y", "-i", raw_c, "-t", "3.2",
+                        "-vn", "-ar", "44100", "-ac", "2", stinger_wav
+                    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    dur = get_duration(stinger_wav)
+                    print(f"[MARVEL STINGER] Loaded custom GCS audio gs://{GCS_BGM_BUCKET}/{cand} ({dur:.2f}s)", flush=True)
+                    return stinger_wav, dur, max(0.45, dur * 0.45), "gcs_custom"
+        except Exception as e:
+            print(f"[MARVEL STINGER GCS SKIP] {e}", flush=True)
+
+    # Tier 2: Dramatic deep cinematic TTS ("Fans..." + tense beat + "Assemble.")
+    try:
+        p1_raw = os.path.join(work_dir, "stinger_fans_raw.mp3")
+        p1_wav = os.path.join(work_dir, "stinger_fans.wav")
+        p2_raw = os.path.join(work_dir, "stinger_asm_raw.mp3")
+        p2_wav = os.path.join(work_dir, "stinger_asm.wav")
+
+        _synth_line("Fans.", voice_name, 380, p1_raw, p1_wav)
+        _synth_line("Assemble.", voice_name, 260, p2_raw, p2_wav)
+
+        p1_fx = os.path.join(work_dir, "stinger_fans_fx.wav")
+        p2_fx = os.path.join(work_dir, "stinger_asm_fx.wav")
+        fx_chain = "asetrate=44100*0.92,aresample=44100,atempo=0.95,equalizer=f=110:t=q:w=1.2:g=4,aecho=0.8:0.75:38:0.16"
+        subprocess.run(["ffmpeg", "-y", "-i", p1_wav, "-af", fx_chain, "-ar", "44100", "-ac", "2", p1_fx],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["ffmpeg", "-y", "-i", p2_wav, "-af", fx_chain + ",volume=1.18", "-ar", "44100", "-ac", "2", p2_fx],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        d1 = get_duration(p1_fx)
+        sc = os.path.join(work_dir, "stinger_concat.txt")
+        with open(sc, "w", encoding="utf-8") as f:
+            f.write(f"file '{p1_fx}'\nfile '{p2_fx}'\n")
+        subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", sc, "-ar", "44100", "-ac", "2", stinger_wav],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        dur = get_duration(stinger_wav)
+        print(f"[MARVEL STINGER] Generated epic 'Fans... Assemble.' stinger ({dur:.2f}s, split={d1:.2f}s)", flush=True)
+        return stinger_wav, dur, d1, "tts_cinematic"
+    except Exception as e:
+        print(f"[MARVEL STINGER SKIP] {e}", flush=True)
+        return None, 0.0, 0.0, "none"
+
+
+def build_audio_track(beats, cfg, music_theme, music_query, work_dir, universe_slug="default", is_marvel=False, stinger_out=None):
     v_main = cfg.get("VOICE_NARRATOR", "en-US-Chirp3-HD-Charon")
     v_alt = cfg.get("VOICE_DIALOGUE_ALT", "en-US-Chirp3-HD-Puck")
-    music_mode = cfg.get("MUSIC_MODE", "ROYALTY_FREE").strip().upper()
-    bgm_path, sub_hit, bgm_source = auto_resolve_movie_music(music_query, music_theme, music_mode, work_dir)
+    music_mode = cfg.get("MUSIC_MODE", "UNIVERSE_OST").strip().upper()
+    bgm_path, sub_hit, bgm_source = auto_resolve_movie_music(
+        music_query, music_theme, music_mode, work_dir, universe_slug=universe_slug
+    )
 
     beat_wavs, beat_durs = [None] * len(beats), [0.0] * len(beats)
     with ThreadPoolExecutor(max_workers=6) as ex:
@@ -339,10 +476,22 @@ def build_audio_track(beats, cfg, music_theme, music_query, work_dir):
         for f in as_completed(futs):
             beat_durs[futs[f]] = f.result()
 
+    base_dur = sum(beat_durs)
+    stinger_wav, stinger_dur, stinger_split, stinger_src = None, 0.0, 0.0, "none"
+    # Keep Shorts safely under 59.5s even with the Marvel stinger
+    if is_marvel and base_dur < 56.8:
+        stinger_wav, stinger_dur, stinger_split, stinger_src = _build_marvel_stinger_audio(v_main, work_dir)
+        if stinger_wav and base_dur + stinger_dur > 59.5:
+            stinger_wav, stinger_dur, stinger_split, stinger_src = None, 0.0, 0.0, "skipped_len"
+    if isinstance(stinger_out, dict):
+        stinger_out.update({"dur": stinger_dur, "split_s": stinger_split, "source": stinger_src})
+
     concat_txt = os.path.join(work_dir, "aud_concat.txt")
     with open(concat_txt, "w", encoding="utf-8") as cf:
         for wp in beat_wavs:
             cf.write(f"file '{wp}'\n")
+        if stinger_wav:
+            cf.write(f"file '{stinger_wav}'\n")
     dialogue_wav = os.path.join(work_dir, "dialogue.wav")
     subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-ar", "44100", "-ac", "2", dialogue_wav],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -351,6 +500,9 @@ def build_audio_track(beats, cfg, music_theme, music_query, work_dir):
     twist_idx = max(1, len(beats) - 2)
     twist_ms = int(sum(beat_durs[:twist_idx]) * 1000)
     sfx_events = [(sub_hit, 0, 0.36), (sub_hit, twist_ms, 0.40)]
+    if stinger_wav and stinger_dur > 0:
+        assemble_ms = int((base_dur + stinger_split) * 1000)
+        sfx_events.append((sub_hit, assemble_ms, 0.55))
 
     out_m4a = os.path.join(work_dir, "final_mix.m4a")
     inputs = ["-i", dialogue_wav, "-stream_loop", "-1", "-i", bgm_path]
@@ -360,7 +512,7 @@ def build_audio_track(beats, cfg, music_theme, music_query, work_dir):
     fade_st = max(0.5, total_dur - 1.3)
     fc = [
         "[0:a]aresample=44100,aformat=channel_layouts=stereo,asplit=2[voice][sc]",
-        f"[1:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:{total_dur:.2f},volume=0.22,"
+        f"[1:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:{total_dur:.2f},volume=0.24,"
         f"afade=t=in:st=0:d=0.6,afade=t=out:st={fade_st:.2f}:d=1.3[bgm_raw]",
         "[bgm_raw][sc]sidechaincompress=threshold=0.025:ratio=6:attack=20:release=320:makeup=1[bgm_ducked]",
     ]

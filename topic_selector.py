@@ -16,7 +16,7 @@ CONTROL_SHEET_ID = os.environ["SPREADSHEET_ID"]
 UNIVERSES_SHEET_ID = os.environ.get("UNIVERSES_SHEET_ID", CONTROL_SHEET_ID)
 
 HTTP_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; VerseWatchBot/4.0)",
+    "User-Agent": "Mozilla/5.0 (compatible; FansAssembleNetworkBot/19.0)",
     "Accept": "application/json, text/xml, application/rss+xml, */*",
 }
 
@@ -135,7 +135,7 @@ NON_MARVEL_FALLBACK_POOL = [
 ]
 
 ENHANCED_CONTENT_PROMPT = (
-    "You write for VerseWatch: decode real, verifiable hidden details, post-credits clues, and canon movie/series scenes, "
+    "You write for Fans Assemble Network (F.A.N.): decode real, verifiable hidden details, post-credits clues, and canon movie/series scenes, "
     "then escalate them into gripping, high-curiosity theories. Split content 50/50: 100% Marvel in the 6:16 PM IST "
     "(Earth-616) slot anchored on Avengers: Doomsday and the MCU, and 100% non-Marvel global franchises "
     "(Dune, Harry Potter, DCU, Star Wars, Stranger Things, Westeros, Avatar, Middle-earth) in the 1:13 AM IST (A113) slot. "
@@ -492,7 +492,7 @@ def _fetch_reddit_theories(query):
     for sub in REDDIT_SUBS:
         url = f"https://www.reddit.com/r/{sub}/search.json?q={q}&restrict_sr=1&sort=top&t=month&limit=4"
         try:
-            r = requests.get(url, headers={"User-Agent": "python:versewatch-bot:v4.0"}, timeout=5)
+            r = requests.get(url, headers={"User-Agent": "python:fans-assemble-network:v19.0"}, timeout=5)
             if r.status_code != 200:
                 continue
             for ch in r.json().get("data", {}).get("children", []):

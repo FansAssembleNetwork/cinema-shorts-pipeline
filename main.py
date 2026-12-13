@@ -10,7 +10,7 @@ from topic_selector import (
     enqueue_part1_cliffhanger, mark_part2_completed, log_published_short,
 )
 from script_engine import generate_validated_script
-from audio_mixer import build_audio_track
+from audio_mixer import build_audio_track, detect_universe_slug, is_marvel_universe
 from visual_composer import compose_final_video
 from youtube_uploader import detect_slot_and_publish_time, upload_scheduled_short
 
@@ -65,6 +65,10 @@ def run_pipeline():
         script = generate_validated_script(topic, cfg, past_entries)
         if script.get("title"):
             script["title"] = re.sub(r"\bDoctor\s+Doomsday\b", "Doctor Doom", str(script["title"]), flags=re.IGNORECASE)
+        if script.get("description"):
+            script["description"] = re.sub(
+                r"\bVerseWatch\b", "Fans Assemble Network (F.A.N.)", str(script["description"]), flags=re.IGNORECASE
+            )
         beats = script.get("beats", [])
         if not beats:
             raise RuntimeError("Script engine returned zero beats.")
@@ -75,10 +79,38 @@ def run_pipeline():
                 txt = re.sub(r"\bEarth[-\s]+six\s+one\s+six\b", "Earth-616", txt, flags=re.IGNORECASE)
                 txt = re.sub(r"\bPart\s+two\b", "Part 2", txt, flags=re.IGNORECASE)
                 txt = re.sub(r"\bPart\s+one\b", "Part 1", txt, flags=re.IGNORECASE)
+                txt = re.sub(r"\bVerseWatch\b", "Fans Assemble Network", txt, flags=re.IGNORECASE)
                 txt = re.sub(r"\?{2,}", "?", re.sub(r"!{2,}", "!", txt))
                 b["narration"] = txt
 
-        print(f"[STAGE 4] Building audio & movie music (+{time.time()-t_start:.1f}s)", flush=True)
+        # Guarantee closing CTA invites viewers to subscribe to Fans Assemble Network
+        last_nar = beats[-1].get("narration", "")
+        if "fans assemble" not in last_nar.lower():
+            if re.search(r"\bsubscribe\b", last_nar, flags=re.IGNORECASE):
+                beats[-1]["narration"] = re.sub(
+                    r"\bsubscribe\b(?!\s+to\s+fans\s+assemble)",
+                    "subscribe to Fans Assemble Network",
+                    last_nar, count=1, flags=re.IGNORECASE,
+                )
+            else:
+                beats[-1]["narration"] = f"{last_nar.rstrip('.!?')}! Hit like, comment your guess, and subscribe to Fans Assemble Network!"
+
+        universe_slug = detect_universe_slug(
+            topic.get("franchise", ""),
+            topic.get("upcoming_title", ""),
+            script.get("franchise", ""),
+            script.get("tmdb_search_title", ""),
+            script.get("music_search_query", ""),
+            topic.get("music_theme", ""),
+        )
+        is_marvel = is_marvel_universe(
+            universe_slug, topic.get("franchise", ""), topic.get("upcoming_title", ""), script.get("franchise", "")
+        )
+        script["_universe_slug"] = universe_slug
+        script["_is_marvel"] = is_marvel
+        script["_upcoming_title"] = topic.get("upcoming_title", "")
+
+        print(f"[STAGE 4] Building audio & universe music (universe={universe_slug}, marvel_stinger={is_marvel}) (+{time.time()-t_start:.1f}s)", flush=True)
         music_query = script.get("music_search_query") or f"{topic['upcoming_title']} theme"
         tts_beats = [
             {
@@ -88,9 +120,12 @@ def run_pipeline():
             }
             for b in beats
         ]
+        stinger_info = {}
         beat_durs, total_dur, mixed_m4a, bgm_source = build_audio_track(
-            tts_beats, cfg, topic.get("music_theme", "mystery_dark"), music_query, work_dir
+            tts_beats, cfg, topic.get("music_theme", "mystery_dark"), music_query, work_dir,
+            universe_slug=universe_slug, is_marvel=is_marvel, stinger_out=stinger_info,
         )
+        script["_marvel_stinger"] = stinger_info
 
         print(f"[STAGE 5] Composing visuals & video (+{time.time()-t_start:.1f}s)", flush=True)
         final_mp4 = os.path.join(work_dir, "final_short.mp4")
@@ -130,9 +165,10 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v17.3", "elapsed_sec": elapsed,
-            "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
-            "story_mode": topic["story_mode"], "music_query": music_query,
+            "status": "success", "version": "v19.0", "brand": "Fans Assemble Network (F.A.N.)",
+            "elapsed_sec": elapsed, "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
+            "story_mode": topic["story_mode"], "universe_slug": universe_slug,
+            "marvel_stinger": bool(stinger_info.get("dur")), "music_query": music_query,
             "bgm_source": bgm_source, "real_pct": real_pct, "ai_pct": ai_pct,
             "visual_sources": visual_sources, "franchise": script["franchise"],
             "title": script["title"], "duration_sec": round(total_dur, 2),
@@ -149,12 +185,16 @@ def run_pipeline():
 
 @app.route("/health", methods=["GET"])
 def health():
-    from visual_composer import _load_gcs_vault, GCS_CLIP_BUCKET, GIPHY_API_KEY
+    from visual_composer import _load_gcs_vault, GCS_CLIP_BUCKET
     vault = _load_gcs_vault()
     return jsonify({
         "status": "ok",
-        "version": "v17.3",
-        "giphy_api": "disabled_v18", "ai_flux": "char_dedup_strict_vision_v18_9", "bgm_engine": "itunes_ost_plus_cc",
+        "version": "v19.0",
+        "brand": "Fans Assemble Network (F.A.N.)",
+        "giphy_api": "disabled_v18",
+        "ai_flux": "char_dedup_strict_vision_v18_9",
+        "bgm_engine": "gcs_22_universe_vault_plus_ost",
+        "features": ["beat0_tmdb_logo", "22_universe_cta_like_comment_sub", "marvel_steve_rogers_stinger"],
         "apple_previews": "enabled",
         "gcs_vault_bucket": GCS_CLIP_BUCKET or "unset",
         "gcs_vault_clips": len(vault.get("blobs") or []),
