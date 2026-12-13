@@ -2554,18 +2554,31 @@ def _render_marvel_stinger_segment(work_dir, dur, split_s, state, out_mp4):
             except Exception as e:
                 print(f"[MARVEL STINGER TMDB SKIP] {ent}: {e}", flush=True)
 
-    # Tier 3: Dramatic battle-scarred Captain America vibranium shield fallback
-    if not bg_path:
+    # Tier 3: Dramatic battle-scarred Captain America vibranium shield fallback (guaranteed file on disk)
+    if not bg_path or not os.path.exists(bg_path):
         bg_path = os.path.join(work_dir, "steve_shield_fallback.jpg")
+        flux_ok = None
         try:
-            _call_cf_flux_v18_1(
+            flux_ok = _call_cf_flux_v18_1(
                 "epic live-action Avengers Endgame close-up of Captain America's battle-scarred cracked vibranium star shield resting on stormy dark battlefield ground with glowing golden dimensional portal sparks drifting through rain and smoke, IMAX anamorphic lens, dramatic crimson and gold rim lighting, no text",
                 bg_path, state=state
             )
+        except Exception as e:
+            print(f"[MARVEL STINGER FLUX SKIP] {e}", flush=True)
+        if flux_ok and os.path.exists(bg_path) and os.path.getsize(bg_path) > 5000:
             print("[MARVEL STINGER VISUAL] Generated Endgame vibranium shield fallback frame", flush=True)
-        except Exception:
-            im_fb = Image.new("RGB", (VIDEO_W, VIDEO_H), (14, 16, 28))
-            im_fb.save(bg_path, quality=92)
+        else:
+            tmdb_backup = next(
+                (os.path.join(work_dir, fn) for fn in sorted(os.listdir(work_dir)) if fn.startswith("steve_") and fn.endswith(".jpg")),
+                None,
+            )
+            if tmdb_backup and os.path.exists(tmdb_backup) and os.path.getsize(tmdb_backup) > 5000:
+                bg_path = tmdb_backup
+                print(f"[MARVEL STINGER VISUAL] Used TMDB backup frame: {os.path.basename(bg_path)}", flush=True)
+            else:
+                im_fb = Image.new("RGB", (VIDEO_W, VIDEO_H), (14, 16, 28))
+                im_fb.save(bg_path, quality=92)
+                print("[MARVEL STINGER VISUAL] Used dark canvas fallback frame", flush=True)
 
     p1_png = os.path.join(work_dir, "stinger_p1.png")
     p2_png = os.path.join(work_dir, "stinger_p2.png")
