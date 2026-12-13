@@ -415,7 +415,7 @@ def _build_marvel_stinger_audio(voice_name, work_dir):
                     raw_c = os.path.join(work_dir, "custom_stinger" + os.path.splitext(cand)[1])
                     blob.download_to_filename(raw_c)
                     subprocess.run([
-                        "ffmpeg", "-y", "-i", raw_c, "-t", "3.2",
+                        "ffmpeg", "-y", "-i", raw_c, "-t", "4.5",
                         "-vn", "-ar", "44100", "-ac", "2", stinger_wav
                     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     dur = get_duration(stinger_wav)

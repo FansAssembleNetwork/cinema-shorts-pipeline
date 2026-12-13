@@ -165,7 +165,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v19.3", "brand": "Fans Assemble Network (F.A.N.)",
+            "status": "success", "version": "v19.4", "brand": "Fans Assemble Network (F.A.N.)",
             "elapsed_sec": elapsed, "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "universe_slug": universe_slug,
             "marvel_stinger": bool(stinger_info.get("dur")), "music_query": music_query,
@@ -189,7 +189,7 @@ def health():
     vault = _load_gcs_vault()
     return jsonify({
         "status": "ok",
-        "version": "v19.3",
+        "version": "v19.4",
         "brand": "Fans Assemble Network (F.A.N.)",
         "giphy_api": "disabled_v18",
         "ai_flux": "char_dedup_strict_vision_v18_9",
@@ -206,3 +206,31 @@ def admin_test_clips():
     from visual_composer import test_auto_clips_live
     res = test_auto_clips_live()
     return jsonify(res), (200 if res.get("ok") else 502)
+
+
+@app.route("/admin/test-flux", methods=["POST", "GET"])
+def admin_test_flux():
+    import requests as _req
+    cf_acc = (os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("CF_ACCOUNT_ID") or "").strip()
+    cf_tok = (os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("CF_API_TOKEN") or "").strip()
+    if not cf_acc or not cf_tok:
+        return jsonify({"ok": False, "error": "Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN"}), 500
+    headers = {"Authorization": f"Bearer {cf_tok}"}
+    out = {}
+    r2 = _req.post(
+        f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-2-klein-4b",
+        headers=headers,
+        files={"prompt": (None, "cinematic dark emerald cloak and steel mask in mist"), "width": (None, "512"), "height": (None, "512")},
+        timeout=(6, 25),
+    )
+    out["flux2_status"] = r2.status_code
+    out["flux2_info"] = f"ok ({len(r2.content)} bytes)" if r2.status_code == 200 else (r2.text or "")[:240]
+    r1 = _req.post(
+        f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-1-schnell",
+        headers={**headers, "Content-Type": "application/json"},
+        json={"prompt": "cinematic dark emerald cloak and steel mask in mist", "steps": 4},
+        timeout=(6, 25),
+    )
+    out["flux1_status"] = r1.status_code
+    out["flux1_info"] = f"ok ({len(r1.content)} bytes)" if r1.status_code == 200 else (r1.text or "")[:240]
+    return jsonify(out), 200

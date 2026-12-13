@@ -869,8 +869,11 @@ def _is_split_collage(img_path):
         return False
 
 
+_CF_FLUX_LOCK = threading.Lock()
+
+
 def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
-    """Generate unified single-frame 9:16 image via FLUX.2 [klein] 4B (768x1024 prevents panel stacking) -> FLUX.1 [schnell] steps=8."""
+    """Generate unified single-frame 9:16 image via serialized FLUX.2 [klein] 4B -> FLUX.1 [schnell] steps=4."""
     import base64
     from io import BytesIO
     from PIL import Image, ImageEnhance, ImageOps
@@ -904,65 +907,85 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
         im.save(out_jpg, "JPEG", quality=94)
         return os.path.exists(out_jpg) and os.path.getsize(out_jpg) > 15000
 
-    if not force_flux1 and not (state and state.get("flux2_unavailable")):
-        url_f2 = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-2-klein-4b"
-        f2_prompts = [
-            full_prompt,
-            f"Single unified full-bleed atmospheric theatrical photograph illustrating: {_sanitize_flux_prompt(prompt_text)}. Moody rim lighting, f/1.4 shallow bokeh, IMAX 65mm film grain, clean borderless frame.",
-        ]
-        for attempt_i, fp in enumerate(f2_prompts):
+    def _is_daily_exhausted(resp_text):
+        low = (resp_text or "").lower()
+        return any(k in low for k in ("daily free allocation", "10,000 neurons", "4006", "neurons"))
+
+    with _CF_FLUX_LOCK:
+        if state and state.get("cf_quota_hit"):
+            return None
+
+        if not force_flux1 and not (state and state.get("flux2_unavailable")):
+            url_f2 = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-2-klein-4b"
+            f2_prompts = [
+                full_prompt,
+                f"Single unified full-bleed atmospheric theatrical photograph illustrating: {_sanitize_flux_prompt(prompt_text)}. Moody rim lighting, f/1.4 shallow bokeh, IMAX 65mm film grain, clean borderless frame.",
+            ]
+            for attempt_i, fp in enumerate(f2_prompts):
+                try:
+                    r2 = requests.post(
+                        url_f2,
+                        headers=headers,
+                        files={
+                            "prompt": (None, fp),
+                            "width": (None, "768"),
+                            "height": (None, "1024"),
+                        },
+                        timeout=(6, 32),
+                    )
+                    if r2.status_code == 200 and _save_cf_resp(r2):
+                        if _is_split_collage(out_jpg):
+                            print("[AI SPLIT-COLLAGE RETRY] FLUX.2 produced 2-panel split -> regenerating clean single frame on FLUX.1", flush=True)
+                            break
+                        time.sleep(0.6)
+                        return "flux2_ai"
+                    if r2.status_code == 429:
+                        err_msg = (r2.text or "")[:220]
+                        print(f"[CF FLUX2 429] {err_msg}", flush=True)
+                        if _is_daily_exhausted(err_msg):
+                            if state is not None:
+                                state["cf_quota_hit"] = True
+                            return None
+                        # Per-model / burst 429 -> pause briefly & fall back to FLUX.1 instead of aborting AI
+                        time.sleep(2.0)
+                        break
+                    if r2.status_code in (401, 403, 404):
+                        if state is not None:
+                            state["flux2_unavailable"] = True
+                        print(f"[CF FLUX2 DISABLED] HTTP {r2.status_code}: {r2.text[:140]}", flush=True)
+                        break
+                    print(f"[CF FLUX2 RETRY {attempt_i+1}] HTTP {r2.status_code}: {r2.text[:120]}", flush=True)
+                except Exception as e:
+                    print(f"[CF FLUX2 EXC] {e}", flush=True)
+                    break
+
+        url_f1 = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+        for try_i in range(2):
             try:
-                r2 = requests.post(
-                    url_f2,
-                    headers=headers,
-                    files={
-                        "prompt": (None, fp),
-                        "width": (None, "768"),
-                        "height": (None, "1024"),
-                    },
+                r1 = requests.post(
+                    url_f1,
+                    headers={**headers, "Content-Type": "application/json"},
+                    json={"prompt": full_prompt, "steps": 4},
                     timeout=(6, 32),
                 )
-                if r2.status_code == 200 and _save_cf_resp(r2):
-                    if _is_split_collage(out_jpg):
-                        print("[AI SPLIT-COLLAGE RETRY] FLUX.2 produced 2-panel split -> regenerating clean single frame on FLUX.1", flush=True)
-                        break
-                    return "flux2_ai"
-                if r2.status_code == 429:
-                    if state is not None:
-                        state["cf_quota_hit"] = True
-                    print("[CF FLUX QUOTA] HTTP 429 on flux-2-klein-4b.", flush=True)
-                    return None
-                if r2.status_code in (401, 403, 404):
-                    if state is not None:
-                        state["flux2_unavailable"] = True
-                    print(f"[CF FLUX2 DISABLED] HTTP {r2.status_code}: {r2.text[:140]}", flush=True)
-                    break
-                print(f"[CF FLUX2 RETRY {attempt_i+1}] HTTP {r2.status_code}: {r2.text[:120]}", flush=True)
+                if r1.status_code == 200 and _save_cf_resp(r1):
+                    time.sleep(0.6)
+                    return "flux1_ai"
+                if r1.status_code == 429:
+                    err_msg = (r1.text or "")[:220]
+                    print(f"[CF FLUX1 429] {err_msg}", flush=True)
+                    if _is_daily_exhausted(err_msg) or try_i == 1:
+                        if state is not None:
+                            state["cf_quota_hit"] = True
+                        return None
+                    time.sleep(2.5)
+                    continue
+                print(f"[CF FLUX1 ERR] HTTP {r1.status_code}: {r1.text[:140]}", flush=True)
+                return None
             except Exception as e:
-                print(f"[CF FLUX2 EXC] {e}", flush=True)
-                break
-
-    url_f1 = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-1-schnell"
-    try:
-        r1 = requests.post(
-            url_f1,
-            headers={**headers, "Content-Type": "application/json"},
-            json={"prompt": full_prompt, "steps": 8},
-            timeout=(6, 32),
-        )
-        if r1.status_code == 429:
-            if state is not None:
-                state["cf_quota_hit"] = True
-            print("[CF FLUX QUOTA] HTTP 429 on flux-1-schnell.", flush=True)
-            return None
-        if r1.status_code == 200 and _save_cf_resp(r1):
-            return "flux1_ai"
-        print(f"[CF FLUX1 ERR] HTTP {r1.status_code}: {r1.text[:140]}", flush=True)
+                print(f"[CF FLUX1 EXC] {e}", flush=True)
+                return None
         return None
-    except Exception as e:
-        print(f"[CF FLUX1 EXC] {e}", flush=True)
-        return None
-
 
 
 def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None, is_explicit_ai=True, force_flux1=False):
