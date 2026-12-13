@@ -149,7 +149,9 @@ def _frame_image_9x16(img_bytes, out_jpg, focus_x=None, focus_y=0.34, *args, **k
 
     try:
         im = Image.open(BytesIO(img_bytes)).convert("RGB")
-        if im.width < 640 or im.height < 360:
+        min_w = int(kwargs.get("min_w", 640))
+        min_h = int(kwargs.get("min_h", 360))
+        if im.width < min_w or im.height < min_h:
             return False
         fx = _estimate_focus_x_pillow(im) if focus_x is None else max(0.14, min(0.86, float(focus_x)))
         fy = max(0.18, min(0.55, float(focus_y if focus_y is not None else 0.34)))
@@ -1074,6 +1076,27 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                     continue
                 visited_ids.add((mtype, mid))
 
+                ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
+                if ir.status_code == 200:
+                    all_bds = [
+                        b for b in ir.json().get("backdrops", [])[:45]
+                        if b.get("iso_639_1") is None
+                        and b.get("file_path")
+                        and float(b.get("aspect_ratio") or 0) >= 1.65
+                        and (b.get("width") or 0) >= 1500
+                        and (b.get("height") or 0) >= 780
+                    ]
+                    if len(all_bds) > 18:
+                        all_bds = all_bds[6:]
+                    elif len(all_bds) > 10:
+                        all_bds = all_bds[3:]
+                    all_bds.sort(key=lambda b: ((b.get("width") or 0) * (b.get("height") or 0)), reverse=True)
+                    for b in all_bds[:20]:
+                        u = f"https://image.tmdb.org/t/p/original{b['file_path']}"
+                        if u not in seen:
+                            seen.add(u)
+                            stills.append(u)
+
                 if mtype == "tv":
                     for season_num in (2, 1):
                         sr = requests.get(f"https://api.themoviedb.org/3/tv/{mid}/season/{season_num}", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
@@ -1085,25 +1108,6 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                                     if u not in seen:
                                         seen.add(u)
                                         stills.append(u)
-
-                ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
-                if ir.status_code == 200:
-                    clean_bds = [
-                        b for b in ir.json().get("backdrops", [])[:45]
-                        if b.get("iso_639_1") is None
-                        and b.get("file_path")
-                        and float(b.get("aspect_ratio") or 0) >= 1.65
-                        and (b.get("width") or 0) >= 1200
-                    ]
-                    if len(clean_bds) > 18:
-                        clean_bds = clean_bds[6:]
-                    elif len(clean_bds) > 10:
-                        clean_bds = clean_bds[3:]
-                    for b in clean_bds[:20]:
-                        u = f"https://image.tmdb.org/t/p/original{b['file_path']}"
-                        if u not in seen:
-                            seen.add(u)
-                            stills.append(u)
 
                 try:
                     cr = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/credits", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
@@ -1127,7 +1131,7 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                                 fp = tg.get("file_path")
                                 if not fp or tg.get("iso_639_1") is not None:
                                     continue
-                                if (tg.get("width") or 0) < 1000:
+                                if (tg.get("width") or 0) < 1500 or (tg.get("height") or 0) < 780:
                                     continue
                                 u = f"https://image.tmdb.org/t/p/original{fp}"
                                 if u not in seen:
@@ -1768,15 +1772,20 @@ def _vision_verify_ai_image(img_path, expected_subject, narration, state):
 
 
 
-def _make_widescreen_preview(raw_bytes, out_path):
-    """Save compact uncropped widescreen preview so Vision sees full 16:9 composition and locates faces accurately."""
+def _make_widescreen_preview(raw_bytes, out_path, strict_hd=True):
+    """Save compact uncropped widescreen preview; when strict_hd=True, reject blurry or sub-HD stills so AI takes over."""
     from io import BytesIO
-    from PIL import Image
+    from PIL import Image, ImageFilter, ImageStat
     try:
         im = Image.open(BytesIO(raw_bytes)).convert("RGB")
-        if im.width < 640 or im.height < 360:
+        min_w, min_h = (1500, 780) if strict_hd else (640, 360)
+        if im.width < min_w or im.height < min_h:
             return False
         im.thumbnail((720, 720), Image.Resampling.LANCZOS)
+        if strict_hd:
+            edges = im.convert("L").filter(ImageFilter.FIND_EDGES)
+            if ImageStat.Stat(edges).mean[0] < 5.0:
+                return False
         im.save(out_path, "JPEG", quality=85)
         return os.path.exists(out_path) and os.path.getsize(out_path) > 8000
     except Exception:
@@ -1881,7 +1890,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             cropped_p = os.path.join(work_dir, f"tmdb_crop_{idx:02d}_{offset}_{best_i}.jpg")
             fx = focus_map.get("x")
             fy = focus_map.get("y", 0.34)
-            if _frame_image_9x16(raw_bytes, cropped_p, focus_x=fx, focus_y=fy):
+            if _frame_image_9x16(raw_bytes, cropped_p, focus_x=fx, focus_y=fy, min_w=1500, min_h=780):
                 if _try_claim_image(cropped_p, chosen_key, ws_preview_path=chosen_ws, max_dist=10):
                     if fx is not None:
                         print(f"[SMART CROP] beat={idx} focus=({fx:.2f},{fy:.2f}) src={chosen_ent}", flush=True)
@@ -1898,17 +1907,17 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if v_path:
                 return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
-        first_min = 7 if idx == 0 else 6
+        first_min = 7
         hit = _try_real_stills(min_vis_score=first_min, batch_size=6, offset=0)
         if hit:
             return hit
 
         if is_human:
-            hit2 = _try_real_stills(min_vis_score=6, batch_size=6, offset=6)
+            hit2 = _try_real_stills(min_vis_score=7, batch_size=6, offset=6)
             if hit2:
                 return hit2
 
-            hit3 = _try_real_stills(min_vis_score=6, batch_size=6, offset=12)
+            hit3 = _try_real_stills(min_vis_score=7, batch_size=6, offset=12)
             if hit3:
                 return hit3
 
@@ -1929,13 +1938,10 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                     except Exception:
                         continue
 
-    # 2. MACRO-CINEMATIC FLUX.2 AI (non-human props, portals, masks, monsters, environments) + Vision Self-Check
-    safe_ai_prompt = ai_prompt
-    if is_human:
-        safe_ai_prompt = (
-            f"Macro cinematic close-up of the iconic movie prop, magical artifact, or atmospheric location representing: "
-            f"{expected}. Pure environment and iconic object detail with rich theatrical lighting."
-        )
+    # 2. CINEMATIC FLUX AI (explicit AI beats OR automatic HD fallback using built-in character descriptions)
+    safe_ai_prompt = ai_prompt or expected
+    if is_human and expected and expected.lower() not in safe_ai_prompt.lower():
+        safe_ai_prompt = f"{expected}, {safe_ai_prompt}"
 
     ai_tmp = os.path.join(work_dir, f"ai_cand_{idx:02d}.jpg")
     ai_tag = _generate_ai_scene(safe_ai_prompt, ai_tmp, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
@@ -2523,7 +2529,7 @@ def _render_marvel_stinger_segment(work_dir, dur, split_s, state, out_mp4):
 
     # Tier 2: Vision-verified real TMDB still of Steve Rogers (Endgame first, then Winter Soldier)
     if not bg_path:
-        for ent in ("Avengers: Endgame", "Captain America: The Winter Soldier"):
+        for ent in ("Captain America: The First Avenger", "Captain America: The Winter Soldier"):
             try:
                 assets = _fetch_tmdb_assets_for_entity(ent)
                 stills = assets.get("stills", [])[:6]

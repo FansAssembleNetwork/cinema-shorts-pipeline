@@ -420,12 +420,13 @@ def _build_marvel_stinger_audio(voice_name, work_dir):
                     raw_c = os.path.join(work_dir, "custom_stinger" + os.path.splitext(cand)[1])
                     blob.download_to_filename(raw_c)
                     subprocess.run([
-                        "ffmpeg", "-y", "-i", raw_c, "-t", "4.5",
+                        "ffmpeg", "-y", "-i", raw_c, "-t", "8.5",
                         "-vn", "-ar", "44100", "-ac", "2", stinger_wav
                     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     dur = get_duration(stinger_wav)
                     print(f"[MARVEL STINGER] Loaded custom GCS audio gs://{GCS_BGM_BUCKET}/{cand} ({dur:.2f}s)", flush=True)
-                    return stinger_wav, dur, max(0.55, dur * 0.44), f"gcs:{os.path.basename(cand)}"
+                    split_pt = max(1.0, dur - 1.6) if "with_audio" in cand else max(0.55, dur * 0.44)
+                    return stinger_wav, dur, split_pt, f"gcs:{os.path.basename(cand)}"
         except Exception as e:
             print(f"[MARVEL STINGER GCS SKIP] {e}", flush=True)
 
@@ -490,9 +491,9 @@ def build_audio_track(beats, cfg, music_theme, music_query, work_dir, universe_s
     base_dur = sum(beat_durs)
     stinger_wav, stinger_dur, stinger_split, stinger_src = None, 0.0, 0.0, "none"
     # Keep Shorts safely under 59.5s even with the Marvel stinger
-    if is_marvel and base_dur < 68.0:
+    if is_marvel and base_dur < 72.0:
         stinger_wav, stinger_dur, stinger_split, stinger_src = _build_marvel_stinger_audio(v_main, work_dir)
-        if stinger_wav and base_dur + stinger_dur > 72.0:
+        if stinger_wav and base_dur + stinger_dur > 82.0:
             stinger_wav, stinger_dur, stinger_split, stinger_src = None, 0.0, 0.0, "skipped_len"
     if isinstance(stinger_out, dict):
         stinger_out.update({"dur": stinger_dur, "split_s": stinger_split, "source": stinger_src})
@@ -511,7 +512,8 @@ def build_audio_track(beats, cfg, music_theme, music_query, work_dir, universe_s
     twist_idx = max(1, len(beats) - 2)
     twist_ms = int(sum(beat_durs[:twist_idx]) * 1000)
     sfx_events = [(sub_hit, 0, 0.36), (sub_hit, twist_ms, 0.40)]
-    if stinger_wav and stinger_dur > 0:
+    is_custom_av_stinger = stinger_src.startswith("gcs:steve_rogers_outro_with_audio")
+    if stinger_wav and stinger_dur > 0 and not is_custom_av_stinger:
         assemble_ms = int((base_dur + stinger_split) * 1000)
         sfx_events.append((sub_hit, assemble_ms, 0.55))
 
@@ -520,11 +522,13 @@ def build_audio_track(beats, cfg, music_theme, music_query, work_dir, universe_s
     for sp, _, _ in sfx_events:
         inputs.extend(["-i", sp])
 
-    fade_st = max(0.5, total_dur - 1.3)
+    bgm_end = (base_dur + 0.35) if is_custom_av_stinger else total_dur
+    fade_d = 0.7 if is_custom_av_stinger else 1.3
+    fade_st = max(0.5, bgm_end - fade_d)
     fc = [
         "[0:a]aresample=44100,aformat=channel_layouts=stereo,asplit=2[voice][sc]",
-        f"[1:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:{total_dur:.2f},volume=0.24,"
-        f"afade=t=in:st=0:d=0.6,afade=t=out:st={fade_st:.2f}:d=1.3[bgm_raw]",
+        f"[1:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:{bgm_end:.2f},volume=0.24,"
+        f"afade=t=in:st=0:d=0.6,afade=t=out:st={fade_st:.2f}:d={fade_d:.2f}[bgm_raw]",
         "[bgm_raw][sc]sidechaincompress=threshold=0.025:ratio=6:attack=20:release=320:makeup=1[bgm_ducked]",
     ]
     labels = ["[voice]", "[bgm_ducked]"]
