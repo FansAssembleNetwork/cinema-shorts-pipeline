@@ -2513,9 +2513,14 @@ def _render_marvel_stinger_segment(work_dir, dur, split_s, state, out_mp4):
                     cands, "Steve Rogers Captain America",
                     "Steve Rogers Captain America standing ready in battle for Fans Assemble", state, min_score=6
                 )
-                if picked:
+                if isinstance(picked, (tuple, list)) and picked:
+                    picked = picked[0]
+                if isinstance(picked, int) and not isinstance(picked, bool) and 0 <= picked < len(cands):
+                    bg_path = cands[picked]
+                elif isinstance(picked, str) and os.path.exists(picked):
                     bg_path = picked
-                    print("[MARVEL STINGER VISUAL] Loaded Vision-verified TMDB Steve Rogers frame", flush=True)
+                if bg_path:
+                    print(f"[MARVEL STINGER VISUAL] Loaded Vision-verified TMDB Steve Rogers frame: {os.path.basename(bg_path)}", flush=True)
         except Exception as e:
             print(f"[MARVEL STINGER TMDB SKIP] {e}", flush=True)
 
