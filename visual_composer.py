@@ -785,6 +785,12 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
     world_low = f"{beat_low} {(state or {}).get('fallback_entity', '')}".lower()
 
     extra_char_bible = (
+        (("spacegodzilla", "space godzilla", "cosmic titan"),
+         "SpaceGodzilla: colossal 400-foot upright bipedal MonsterVerse kaiju with charcoal-obsidian crocodilian armored scales, twin towering jagged translucent amethyst-crystal spires erupting from both shoulders, glowing golden-orange crystalline brow crest, massive muscular tail, shot from low ground level through torrential storm rain and burning city skyscrapers for immense titan scale (strictly dark photorealistic IMAX VFX, NO wings, NO cartoon crocodile, NO robed human figure)"),
+        (("godzilla",),
+         "Godzilla: colossal 400-foot upright bipedal MonsterVerse kaiju with rough charcoal-black armored reptilian hide and jagged bioluminescent electric-blue dorsal fins glowing through thick ocean storm fog and rain, low-angle ground camera with tiny distant helicopters for massive scale (strictly photorealistic IMAX live-action VFX, NO cartoon look, NO wings)"),
+        (("kong",),
+         "Kong: colossal 350-foot battle-scarred giant titan ape with weathered dark shaggy fur, intense realistic eyes, and massive scarred brow standing amid misty Hollow Earth cliffs or storm-drenched ruined skyscrapers, tiny helicopters in fog for colossal scale (strictly photorealistic IMAX live-action VFX, NO glowing chest crystal, NO cartoon gorilla)"),
         (("doctor strange", "stephen strange", "sorcerer supreme"),
          "Doctor Strange: rugged man in his 40s with neat dark goatee and silver-streaked temples, layered dark-navy textured mystic sorcerer tunic with stitched cloth sashes, billowing crimson Cloak of Levitation with sculpted high gold-trimmed collar, weathered bronze Eye of Agamotto amulet, glowing golden-orange Eldritch mandala sparks orbiting his hands (strictly live-action superhero film costume, NO wooden wizard staff, NO pointy hat)"),
         (("clea",),
@@ -1063,7 +1069,7 @@ _UNRELEASED_TMDB_RE = re.compile(
 
 _FRANCHISE_RELEASED_PARENTS = [
     (("jumanji",), ["Jumanji: Welcome to the Jungle", "Jumanji: The Next Level"]),
-    (("godzilla", "kong", "supernova", "monsterverse"), ["Godzilla x Kong: The New Empire", "Godzilla vs. Kong"]),
+    (("godzilla", "kong", "supernova", "monsterverse"), ["Godzilla x Kong: The New Empire", "Godzilla vs. Kong", "Godzilla: King of the Monsters", "Kong: Skull Island"]),
     (("doomsday", "secret wars", "doctor doom"), ["Deadpool & Wolverine", "Doctor Strange in the Multiverse of Madness", "Loki", "Avengers: Infinity War"]),
     (("brand new day", "spider-man", "spiderman", "venom"), ["Spider-Man: No Way Home", "Venom: The Last Dance"]),
     (("dune", "arrakis", "atreides"), ["Dune: Part Two", "Dune"]),
@@ -1108,7 +1114,7 @@ def _resolve_released_tmdb_queries(entity_title):
 
 
 def _fetch_tmdb_assets_for_entity(entity_title):
-    """Fetch ONLY clean landscape original-res movie/TV scene stills (ZERO YouTube CLIP thumbnails, ZERO vertical posters)."""
+    """Fetch ONLY clean textless landscape movie/TV scene stills, prioritizing true 1080p film frames over 4K promo art."""
     if not TMDB_API_KEY or not entity_title:
         return {"stills": [], "yt_keys": []}
 
@@ -1137,18 +1143,25 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                 ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
                 if ir.status_code == 200:
                     all_bds = [
-                        b for b in ir.json().get("backdrops", [])[:45]
+                        b for b in ir.json().get("backdrops", [])[:55]
                         if b.get("iso_639_1") is None
                         and b.get("file_path")
                         and float(b.get("aspect_ratio") or 0) >= 1.65
                         and (b.get("width") or 0) >= 1500
                         and (b.get("height") or 0) >= 780
                     ]
+                    # Skip top-voted backdrops (usually promotional key art / banners)
                     if len(all_bds) > 18:
                         all_bds = all_bds[6:]
                     elif len(all_bds) > 10:
                         all_bds = all_bds[3:]
-                    all_bds.sort(key=lambda b: ((b.get("width") or 0) * (b.get("height") or 0)), reverse=True)
+                    # Put authentic 1920x1080 movie screencaps FIRST (4K backdrops on TMDB are mostly textless promo posters)
+                    all_bds.sort(
+                        key=lambda b: (
+                            0 if (1800 <= (b.get("width") or 0) <= 2100 and (b.get("height") or 0) <= 1200) else 1,
+                            -(b.get("width") or 0),
+                        )
+                    )
                     for b in all_bds[:20]:
                         u = f"https://image.tmdb.org/t/p/original{b['file_path']}"
                         if u not in seen:
@@ -1212,7 +1225,7 @@ def _fetch_tmdb_assets_for_entity(entity_title):
         if i < len(cast_stills):
             merged.append(cast_stills[i])
     print(f"[TMDB POOL] '{entity_title}' -> queries={search_queries} backdrops={len(stills)} cast_scenes={len(cast_stills)} yt_thumbs=0", flush=True)
-    return {"stills": merged[:32], "yt_keys": yt_keys}
+    return {"stills": merged[:44], "yt_keys": yt_keys}
 
 
 
@@ -1779,12 +1792,17 @@ _CAMEO_OR_ZERO_TMDB_RE = re.compile(
 
 
 def _is_human_character_beat(beat, idx=-1):
-    """Return True if this beat should use REAL movie/cast stills instead of AI (0% AI unmasked leads; cameo/unreleased/monster icons can use AI)."""
+    """Return True if this beat should try REAL HD movie stills first (human leads, Beat 0, and released Godzilla/Kong scenes)."""
     vmode = (beat.get("visual_mode") or "").lower()
     blob = f"{beat.get('expected_subject', '')} {beat.get('ai_scene_prompt', '')} {beat.get('narration', '')}"
-    if _CAMEO_OR_ZERO_TMDB_RE.search(blob):
-        return False
+    low = blob.lower()
     if idx == 0:
+        return True
+    # Unfilmed cosmic/cameo entities (e.g. SpaceGodzilla, Doctor Doom, Clea, Dormammu) should use AI
+    if _CAMEO_OR_ZERO_TMDB_RE.search(blob) or "spacegodzilla" in low or "space godzilla" in low:
+        return False
+    # Released Godzilla & Kong movie moments prefer real HD MonsterVerse stills over AI
+    if re.search(r"\b(godzilla|kong|monarch|hollow earth|titan)\b", low):
         return True
     has_human = bool(_HUMAN_CHARACTER_RE.search(blob))
     is_pure_non_human = bool(_NON_HUMAN_VISUAL_RE.search(blob)) and not has_human
@@ -1900,9 +1918,16 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     ai_prompt = (beat.get("ai_scene_prompt") or beat.get("image_prompt") or expected).strip()
     out_jpg = os.path.join(work_dir, f"beat_{idx:02d}.jpg")
     last_idx = state.get("last_idx", -1)
+    total_beats = max(1, (last_idx + 1) if last_idx >= 0 else 11)
+
+    # Compute per-Short AI budget: <=30% for Godzilla/Kong/MonsterVerse, <=65% (60-70% max) for all other franchises
+    franchise_blob = f"{state.get('fallback_entity', '')} {entity} {expected} {narration}".lower()
+    is_monsterverse = any(k in franchise_blob for k in ("godzilla", "kong", "monsterverse", "spacegodzilla", "supernova"))
+    ai_budget_max = max(2, int(total_beats * 0.30)) if is_monsterverse else max(4, int(round(total_beats * 0.65)))
+
     is_human = False if (idx == last_idx and vmode == "ai_scene") else _is_human_character_beat(beat, idx=idx)
 
-    # Route unfilmed Doomsday / Nano Gauntlet / Time Heist / Quantum fracture beats straight to FLUX AI
+    # Route unfilmed Doomsday / Nano Gauntlet / Time Heist beats to AI (subject to AI budget)
     combined_low = f"{expected} {narration}".lower()
     if idx > 0 and any(k in combined_low for k in ("doctor doom", "victor von doom", "nano gauntlet", "time heist", "biological data", "multiverse glitch", "adjacent realities", "local timeline")):
         is_human = False
@@ -1912,6 +1937,18 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     for ent_name in (entity, state.get("fallback_entity", "")):
         if ent_name and ent_name not in cand_entities:
             cand_entities.append(ent_name)
+
+    def _reserve_ai_slot():
+        with _SESSION_DEDUP_LOCK:
+            used = state.get("ai_used_count", 0)
+            if used < ai_budget_max:
+                state["ai_used_count"] = used + 1
+                return True
+            return False
+
+    def _release_ai_slot():
+        with _SESSION_DEDUP_LOCK:
+            state["ai_used_count"] = max(0, state.get("ai_used_count", 1) - 1)
 
     def _gather_unused_stills():
         pool, seen_u = [], set()
@@ -1929,7 +1966,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                     pool.append((ent_name, u))
         return pool
 
-    def _try_claim_image(chosen_cp, chosen_key, ws_preview_path=None, max_dist=10):
+    def _try_claim_image(chosen_cp, chosen_key, ws_preview_path=None, max_dist=12):
         with _SESSION_DEDUP_LOCK:
             sess_used = state.setdefault("session_tmdb_used", set())
             if chosen_key and chosen_key in sess_used:
@@ -1955,10 +1992,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             os.replace(chosen_cp, out_jpg)
             return True
 
-    def _try_real_stills(min_vis_score=7, batch_size=6, offset=0):
-        # NEVER blindly grab unverified TMDB stills (e.g. Endgame posters) when Vision is unavailable -> fall through to FLUX AI
-        if state.get("vision_blocked"):
-            return None
+    def _try_real_stills(min_vis_score=7, batch_size=6, offset=0, allow_unverified=False):
         unused = _gather_unused_stills()
         batch = unused[offset:offset + batch_size]
         if not batch:
@@ -1973,7 +2007,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                         ws_h = _compute_dhash(ws_p)
                         with _SESSION_DEDUP_LOCK:
                             is_ws_dup = ws_h is not None and any(
-                                (ws_h ^ ph).bit_count() <= 10 for ph in state.setdefault("session_ws_dhashes", [])
+                                (ws_h ^ ph).bit_count() <= 12 for ph in state.setdefault("session_ws_dhashes", [])
                             )
                         if is_ws_dup:
                             continue
@@ -1983,21 +2017,26 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         if not cand_items:
             return None
 
+        best_i = None
         focus_map = {}
-        best_i = _vision_pick_best_image(
-            [ws_p for _, _, ws_p, _ in cand_items],
-            expected, narration, state,
-            min_score=min_vis_score,
-            focus_out=focus_map,
-        )
+        if not state.get("vision_blocked"):
+            best_i = _vision_pick_best_image(
+                [ws_p for _, _, ws_p, _ in cand_items],
+                expected, narration, state,
+                min_score=min_vis_score,
+                focus_out=focus_map,
+            )
+        elif allow_unverified:
+            # Pool is pre-filtered to textless 1080p film stills (skipping top-voted posters)
+            best_i = 0
+
         if best_i is not None:
             chosen_ent, chosen_key, chosen_ws, raw_bytes = cand_items[best_i]
             cropped_p = os.path.join(work_dir, f"tmdb_crop_{idx:02d}_{offset}_{best_i}.jpg")
             fx = focus_map.get("x")
             fy = focus_map.get("y", 0.34)
             if _frame_image_9x16(raw_bytes, cropped_p, focus_x=fx, focus_y=fy, min_w=1500, min_h=780):
-                # Run post-crop check on off-center human crops without overloading Vision RPM on centered scenes
-                need_post_check = is_human and (fx is None or abs(fx - 0.5) > 0.10)
+                need_post_check = (not state.get("vision_blocked")) and is_human and (fx is None or abs(fx - 0.5) > 0.10)
                 if need_post_check and not _vision_verify_cropped_still(cropped_p, expected, narration, state):
                     print(f"[CROP REJECT] beat={idx} rejected poster/logo/wrong 9:16 crop ({chosen_key})", flush=True)
                     return None
@@ -2007,7 +2046,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                     return idx, out_jpg, False, f"real_tmdb_still:{chosen_ent}", chosen_key
         return None
 
-    # 1. REAL MOVIE/CAST STILLS FIRST for Beat 0 + Vision-verified human-character / real_scene beats
+    # 1. REAL HD TEXTLESS MOVIE STILLS FIRST for Beat 0, human leads, real_scene beats, and MonsterVerse real beats
     if is_human or vmode == "real_scene":
         if idx < last_idx and state.get("vault_clips_left", 0) > 0 and cand_entities:
             vault_mp4 = os.path.join(work_dir, f"vault_clip_{idx:02d}.mp4")
@@ -2017,42 +2056,47 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if v_path:
                 return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
-        hit = _try_real_stills(min_vis_score=7, batch_size=6, offset=0)
+        # Allow clean textless 1080p TMDB stills when Vision is rate-limited so Shorts never collapse to 100% AI
+        hit = _try_real_stills(min_vis_score=7, batch_size=6, offset=0, allow_unverified=True)
         if hit:
             return hit
 
         if is_human and not state.get("vision_blocked"):
-            hit2 = _try_real_stills(min_vis_score=7, batch_size=6, offset=6)
+            hit2 = _try_real_stills(min_vis_score=7, batch_size=6, offset=6, allow_unverified=False)
             if hit2:
                 return hit2
 
-    # 2. CINEMATIC FLUX AI (explicit AI beats OR automatic HD fallback — NEVER append raw spoken narration!)
-    safe_ai_prompt = ai_prompt or expected
-    if expected and expected.lower() not in safe_ai_prompt.lower() and len(safe_ai_prompt.split()) < 22:
-        safe_ai_prompt = f"{expected}. {safe_ai_prompt}"
+    # 2. CINEMATIC FLUX AI — strictly capped by per-Short AI budget (<=30% MonsterVerse, <=65% general)
+    if _reserve_ai_slot():
+        safe_ai_prompt = ai_prompt or expected
+        if expected and expected.lower() not in safe_ai_prompt.lower() and len(safe_ai_prompt.split()) < 22:
+            safe_ai_prompt = f"{expected}. {safe_ai_prompt}"
 
-    ai_tmp = os.path.join(work_dir, f"ai_cand_{idx:02d}.jpg")
-    ai_tag = _generate_ai_scene(safe_ai_prompt, ai_tmp, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
-    if ai_tag and os.path.exists(ai_tmp):
-        if not state.get("vision_blocked"):
-            ok_vis, fix_hint = _vision_verify_ai_image(ai_tmp, expected, narration, state)
-            if not ok_vis and not state.get("cf_quota_hit"):
-                retry_tmp = os.path.join(work_dir, f"ai_retry_{idx:02d}.jpg")
-                retry_prompt = f"{safe_ai_prompt}. CRITICAL ACCURACY FIX: {fix_hint or 'Single continuous full-bleed theatrical movie frame matching authentic film design.'}"
-                retry_tag = _generate_ai_scene(retry_prompt, retry_tmp, beat_idx=idx, state=state, is_explicit_ai=True)
-                if retry_tag and os.path.exists(retry_tmp):
-                    os.replace(retry_tmp, ai_tmp)
-                    ai_tag = f"{retry_tag}_vfix"
+        ai_tmp = os.path.join(work_dir, f"ai_cand_{idx:02d}.jpg")
+        ai_tag = _generate_ai_scene(safe_ai_prompt, ai_tmp, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
+        if ai_tag and os.path.exists(ai_tmp):
+            if not state.get("vision_blocked"):
+                ok_vis, fix_hint = _vision_verify_ai_image(ai_tmp, expected, narration, state)
+                if not ok_vis and not state.get("cf_quota_hit"):
+                    retry_tmp = os.path.join(work_dir, f"ai_retry_{idx:02d}.jpg")
+                    retry_prompt = f"{safe_ai_prompt}. CRITICAL ACCURACY FIX: {fix_hint or 'Single continuous full-bleed theatrical movie frame matching authentic film design.'}"
+                    retry_tag = _generate_ai_scene(retry_prompt, retry_tmp, beat_idx=idx, state=state, is_explicit_ai=True)
+                    if retry_tag and os.path.exists(retry_tmp):
+                        os.replace(retry_tmp, ai_tmp)
+                        ai_tag = f"{retry_tag}_vfix"
 
-        with _SESSION_DEDUP_LOCK:
-            h_ai = _compute_dhash(ai_tmp)
-            if h_ai is not None:
-                state.setdefault("session_img_dhashes", []).append(h_ai)
-            os.replace(ai_tmp, out_jpg)
-        tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_nonhuman_fallback"
-        return idx, out_jpg, False, tag, None
+            with _SESSION_DEDUP_LOCK:
+                h_ai = _compute_dhash(ai_tmp)
+                if h_ai is not None:
+                    state.setdefault("session_img_dhashes", []).append(h_ai)
+                os.replace(ai_tmp, out_jpg)
+            tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_nonhuman_fallback"
+            return idx, out_jpg, False, tag, None
+        _release_ai_slot()
+    else:
+        print(f"[AI CAP REACHED] beat={idx} cap={ai_budget_max}/{total_beats} (monsterverse={is_monsterverse}) -> using real HD TMDB still", flush=True)
 
-    # 3. Last-resort strictly UNIQUE real TMDB still (ONLY if FLUX AI itself failed/exhausted quota)
+    # 3. Real HD unique textless TMDB still (when AI budget is full or FLUX failed)
     for ent_name in cand_entities:
         for u_i, u in enumerate((entity_cache.get(ent_name) or {}).get("stills", [])):
             ukey = _still_media_key(u)
