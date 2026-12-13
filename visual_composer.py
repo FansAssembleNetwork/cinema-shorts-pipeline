@@ -2493,18 +2493,23 @@ def _write_cta_sfx_wavs(work_dir):
 
 
 def _render_marvel_stinger_segment(work_dir, dur, split_s, state, out_mp4):
-    """Render the Steve Rogers 'Fans... Assemble...' ending frame right after the CTA beat on Marvel shorts."""
+    """Render the Endgame Steve Rogers 'Fans... Assemble...' stinger right after the CTA beat on Marvel shorts."""
     from PIL import ImageFilter
     bucket_name = os.environ.get("GCS_CLIP_BUCKET", "versewatch-clips-yt-shorts-auto-hub").strip()
     bg_path, is_vid = None, False
 
-    # Tier 1: Optional custom GCS Steve Rogers clip or still (stingers/steve_rogers_outro.mp4|.jpg|.png)
+    # Tier 1: Custom GCS Endgame 'Avengers Assemble' video clip or still
     if bucket_name:
         try:
             from google.cloud import storage
             bucket = storage.Client().bucket(bucket_name)
-            for cand in ("stingers/steve_rogers_outro.mp4", "stingers/steve_rogers_outro.mov",
-                         "stingers/steve_rogers_outro.jpg", "stingers/steve_rogers_outro.png"):
+            for cand in (
+                "stingers/steve_rogers_outro_with_audio.mp4",
+                "stingers/steve_rogers_outro.mp4",
+                "stingers/steve_rogers_outro.mov",
+                "stingers/steve_rogers_outro.jpg",
+                "stingers/steve_rogers_outro.png",
+            ):
                 blob = bucket.blob(cand)
                 if blob.exists():
                     ext = os.path.splitext(cand)[1].lower()
@@ -2516,38 +2521,40 @@ def _render_marvel_stinger_segment(work_dir, dur, split_s, state, out_mp4):
         except Exception as e:
             print(f"[MARVEL STINGER GCS VISUAL SKIP] {e}", flush=True)
 
-    # Tier 2: Verified real TMDB still of Steve Rogers / Captain America
+    # Tier 2: Vision-verified real TMDB still of Steve Rogers (Endgame first, then Winter Soldier)
     if not bg_path:
-        try:
-            assets = _fetch_tmdb_assets_for_entity("Captain America: The Winter Soldier")
-            stills = assets.get("stills", [])[:5]
-            cands = []
-            for k, u in enumerate(stills):
-                try:
-                    rr = requests.get(u, timeout=(4, 7))
-                    if rr.status_code == 200 and len(rr.content) > 15000:
-                        cp = os.path.join(work_dir, f"steve_cand_{k}.jpg")
-                        _frame_image_9x16(rr.content, cp)
-                        cands.append(cp)
-                except Exception:
-                    continue
-            if cands:
-                picked = _vision_pick_best_image(
-                    cands, "Steve Rogers Captain America",
-                    "Steve Rogers Captain America standing ready in battle for Fans Assemble", state, min_score=6
-                )
-                if isinstance(picked, (tuple, list)) and picked:
-                    picked = picked[0]
-                if isinstance(picked, int) and not isinstance(picked, bool) and 0 <= picked < len(cands):
-                    bg_path = cands[picked]
-                elif isinstance(picked, str) and os.path.exists(picked):
-                    bg_path = picked
-                if bg_path:
-                    print(f"[MARVEL STINGER VISUAL] Loaded Vision-verified TMDB Steve Rogers frame: {os.path.basename(bg_path)}", flush=True)
-        except Exception as e:
-            print(f"[MARVEL STINGER TMDB SKIP] {e}", flush=True)
+        for ent in ("Avengers: Endgame", "Captain America: The Winter Soldier"):
+            try:
+                assets = _fetch_tmdb_assets_for_entity(ent)
+                stills = assets.get("stills", [])[:6]
+                cands = []
+                for k, u in enumerate(stills):
+                    try:
+                        rr = requests.get(u, timeout=(4, 7))
+                        if rr.status_code == 200 and len(rr.content) > 15000:
+                            cp = os.path.join(work_dir, f"steve_{ent[:3].lower()}_{k}.jpg")
+                            _frame_image_9x16(rr.content, cp)
+                            cands.append(cp)
+                    except Exception:
+                        continue
+                if cands:
+                    picked = _vision_pick_best_image(
+                        cands, "Steve Rogers Captain America",
+                        "Steve Rogers Captain America in Avengers Endgame ready for battle saying Avengers Assemble", state, min_score=6
+                    )
+                    if isinstance(picked, (tuple, list)) and picked:
+                        picked = picked[0]
+                    if isinstance(picked, int) and not isinstance(picked, bool) and 0 <= picked < len(cands):
+                        bg_path = cands[picked]
+                    elif isinstance(picked, str) and os.path.exists(picked):
+                        bg_path = picked
+                    if bg_path:
+                        print(f"[MARVEL STINGER VISUAL] Loaded Vision-verified TMDB frame ({ent}): {os.path.basename(bg_path)}", flush=True)
+                        break
+            except Exception as e:
+                print(f"[MARVEL STINGER TMDB SKIP] {ent}: {e}", flush=True)
 
-    # Tier 3: Dramatic battle-scarred Captain America vibranium shield in Endgame embers (zero AI humans)
+    # Tier 3: Dramatic battle-scarred Captain America vibranium shield fallback
     if not bg_path:
         bg_path = os.path.join(work_dir, "steve_shield_fallback.jpg")
         try:
@@ -2560,7 +2567,6 @@ def _render_marvel_stinger_segment(work_dir, dur, split_s, state, out_mp4):
             im_fb = Image.new("RGB", (VIDEO_W, VIDEO_H), (14, 16, 28))
             im_fb.save(bg_path, quality=92)
 
-    # Render dramatic two-stage text overlays: "FANS..." then "ASSEMBLE."
     p1_png = os.path.join(work_dir, "stinger_p1.png")
     p2_png = os.path.join(work_dir, "stinger_p2.png")
     f_big = _load_font(104)
@@ -2573,11 +2579,11 @@ def _render_marvel_stinger_segment(work_dir, dur, split_s, state, out_mp4):
         tx = (VIDEO_W - tw) // 2
         glow = Image.new("RGBA", base_im.size, (0, 0, 0, 0))
         dg = ImageDraw.Draw(glow)
-        dg.text((tx, y_pos), text, font=font, fill=(*glow_col, 220))
+        dg.text((tx, y_pos), text, font=font, fill=(*glow_col, 225))
         glow = glow.filter(ImageFilter.GaussianBlur(radius=14))
         base_im = Image.alpha_composite(base_im, glow)
         d_fin = ImageDraw.Draw(base_im)
-        d_fin.text((tx + 4, y_pos + 5), text, font=font, fill=(0, 0, 0, 230))
+        d_fin.text((tx + 4, y_pos + 5), text, font=font, fill=(0, 0, 0, 235))
         d_fin.text((tx, y_pos), text, font=font, fill=(*fill_col, 255))
         return base_im
 
@@ -2585,7 +2591,7 @@ def _render_marvel_stinger_segment(work_dir, dur, split_s, state, out_mp4):
     d1 = ImageDraw.Draw(ov1)
     for y in range(1180, VIDEO_H, 4):
         u = (y - 1180) / float(VIDEO_H - 1180)
-        d1.rectangle([0, y, VIDEO_W, min(VIDEO_H, y + 4)], fill=(6, 8, 16, int(205 * (u ** 1.2))))
+        d1.rectangle([0, y, VIDEO_W, min(VIDEO_H, y + 4)], fill=(6, 8, 16, int(210 * (u ** 1.2))))
     ov1 = _draw_glow_text(ov1, "FANS...", 1290, f_big, (255, 255, 255), (212, 32, 46))
     ov1.save(p1_png)
 
@@ -2597,11 +2603,15 @@ def _render_marvel_stinger_segment(work_dir, dur, split_s, state, out_mp4):
     nf_s = max(1, int(round(dur * FPS)))
     inputs = ["-i", bg_path, "-loop", "1", "-t", f"{dur:.3f}", "-i", p1_png, "-loop", "1", "-t", f"{dur:.3f}", "-i", p2_png]
     if is_vid:
-        base_f = f"[0:v]setpts=PTS-STARTPTS,fps={FPS},scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,crop={VIDEO_W}:{VIDEO_H},tpad=stop_mode=clone:stop_duration=3,setsar=1,format=rgba[base]"
+        base_f = (
+            f"[0:v]setpts=PTS-STARTPTS,fps={FPS},"
+            f"scale={VIDEO_W}:{VIDEO_H}:force_original_aspect_ratio=increase,crop={VIDEO_W}:{VIDEO_H},"
+            f"tpad=stop_mode=clone:stop_duration=4,fade=t=in:st=0:d=0.18,setsar=1,format=rgba[base]"
+        )
     else:
-        base_f = f"[0:v]{_motion_expr('zoom_in', nf_s)},format=rgba[base]"
+        base_f = f"[0:v]{_motion_expr('zoom_in', nf_s)},fade=t=in:st=0:d=0.18,format=rgba[base]"
 
-    sp = max(0.25, min(dur - 0.35, float(split_s or dur * 0.45)))
+    sp = max(0.30, min(dur - 0.35, float(split_s or dur * 0.45)))
     fc = [
         base_f,
         "[base][1:v]overlay=0:0[s1]",

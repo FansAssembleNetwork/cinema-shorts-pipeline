@@ -165,7 +165,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v19.4", "brand": "Fans Assemble Network (F.A.N.)",
+            "status": "success", "version": "v19.5", "brand": "Fans Assemble Network (F.A.N.)",
             "elapsed_sec": elapsed, "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "universe_slug": universe_slug,
             "marvel_stinger": bool(stinger_info.get("dur")), "music_query": music_query,
@@ -189,7 +189,7 @@ def health():
     vault = _load_gcs_vault()
     return jsonify({
         "status": "ok",
-        "version": "v19.4",
+        "version": "v19.5",
         "brand": "Fans Assemble Network (F.A.N.)",
         "giphy_api": "disabled_v18",
         "ai_flux": "char_dedup_strict_vision_v18_9",
@@ -198,6 +198,7 @@ def health():
         "apple_previews": "enabled",
         "gcs_vault_bucket": GCS_CLIP_BUCKET or "unset",
         "gcs_vault_clips": len(vault.get("blobs") or []),
+        "stinger_assets": [b.name for b in __import__("google.cloud.storage", fromlist=["Client"]).Client().bucket(GCS_CLIP_BUCKET).list_blobs(prefix="stingers/")] if GCS_CLIP_BUCKET else [],
     }), 200
 
 

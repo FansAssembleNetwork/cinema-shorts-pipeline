@@ -401,15 +401,20 @@ def _synth_line(text, voice_name, pause_ms, raw_mp3, trimmed_wav):
 
 
 def _build_marvel_stinger_audio(voice_name, work_dir):
-    """Build the Steve Rogers 'Fans... Assemble...' ending stinger audio (GCS custom clip or epic TTS)."""
+    """Build the Steve Rogers 'Fans... Assemble...' ending stinger audio (GCS custom clip or Endgame-cadence TTS)."""
     stinger_wav = os.path.join(work_dir, "marvel_stinger.wav")
 
-    # Tier 1: Optional user-uploaded custom voice clip in GCS (stingers/fans_assemble.mp3 or .wav)
+    # Tier 1: Custom GCS audio (fans_assemble.*) OR all-in-one MP4 with custom audio baked in
     if GCS_BGM_BUCKET:
         try:
             from google.cloud import storage
             bucket = storage.Client().bucket(GCS_BGM_BUCKET)
-            for cand in ("stingers/fans_assemble.mp3", "stingers/fans_assemble.wav", "stingers/fans_assemble.m4a"):
+            for cand in (
+                "stingers/fans_assemble.mp3",
+                "stingers/fans_assemble.wav",
+                "stingers/fans_assemble.m4a",
+                "stingers/steve_rogers_outro_with_audio.mp4",
+            ):
                 blob = bucket.blob(cand)
                 if blob.exists():
                     raw_c = os.path.join(work_dir, "custom_stinger" + os.path.splitext(cand)[1])
@@ -420,27 +425,33 @@ def _build_marvel_stinger_audio(voice_name, work_dir):
                     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     dur = get_duration(stinger_wav)
                     print(f"[MARVEL STINGER] Loaded custom GCS audio gs://{GCS_BGM_BUCKET}/{cand} ({dur:.2f}s)", flush=True)
-                    return stinger_wav, dur, max(0.45, dur * 0.45), "gcs_custom"
+                    return stinger_wav, dur, max(0.55, dur * 0.44), f"gcs:{os.path.basename(cand)}"
         except Exception as e:
             print(f"[MARVEL STINGER GCS SKIP] {e}", flush=True)
 
-    # Tier 2: Dramatic deep cinematic TTS ("Fans..." + tense beat + "Assemble.")
+    # Tier 2: Dramatic Endgame-cadence TTS ("Fans..." -> tense 0.65s hold -> "Assemble.")
     try:
         p1_raw = os.path.join(work_dir, "stinger_fans_raw.mp3")
         p1_wav = os.path.join(work_dir, "stinger_fans.wav")
         p2_raw = os.path.join(work_dir, "stinger_asm_raw.mp3")
         p2_wav = os.path.join(work_dir, "stinger_asm.wav")
 
-        _synth_line("Fans.", voice_name, 380, p1_raw, p1_wav)
-        _synth_line("Assemble.", voice_name, 260, p2_raw, p2_wav)
+        _synth_line("Fans.", voice_name, 120, p1_raw, p1_wav)
+        _synth_line("Assemble.", voice_name, 160, p2_raw, p2_wav)
 
         p1_fx = os.path.join(work_dir, "stinger_fans_fx.wav")
         p2_fx = os.path.join(work_dir, "stinger_asm_fx.wav")
-        fx_chain = "asetrate=44100*0.92,aresample=44100,atempo=0.95,equalizer=f=110:t=q:w=1.2:g=4,aecho=0.8:0.75:38:0.16"
-        subprocess.run(["ffmpeg", "-y", "-i", p1_wav, "-af", fx_chain, "-ar", "44100", "-ac", "2", p1_fx],
-                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run(["ffmpeg", "-y", "-i", p2_wav, "-af", fx_chain + ",volume=1.18", "-ar", "44100", "-ac", "2", p2_fx],
-                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        fx_base = "asetrate=44100*0.91,aresample=44100,atempo=0.93,equalizer=f=105:t=q:w=1.2:g=4.5,aecho=0.8:0.75:42:0.18"
+        subprocess.run([
+            "ffmpeg", "-y", "-i", p1_wav,
+            "-af", fx_base + ",apad=pad_dur=0.65",
+            "-ar", "44100", "-ac", "2", p1_fx
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run([
+            "ffmpeg", "-y", "-i", p2_wav,
+            "-af", fx_base + ",volume=1.22,apad=pad_dur=0.45",
+            "-ar", "44100", "-ac", "2", p2_fx
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         d1 = get_duration(p1_fx)
         sc = os.path.join(work_dir, "stinger_concat.txt")
@@ -449,8 +460,8 @@ def _build_marvel_stinger_audio(voice_name, work_dir):
         subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", sc, "-ar", "44100", "-ac", "2", stinger_wav],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         dur = get_duration(stinger_wav)
-        print(f"[MARVEL STINGER] Generated epic 'Fans... Assemble.' stinger ({dur:.2f}s, split={d1:.2f}s)", flush=True)
-        return stinger_wav, dur, d1, "tts_cinematic"
+        print(f"[MARVEL STINGER] Generated Endgame-cadence 'Fans... Assemble.' stinger ({dur:.2f}s, split={d1:.2f}s)", flush=True)
+        return stinger_wav, dur, d1, "tts_endgame_cadence"
     except Exception as e:
         print(f"[MARVEL STINGER SKIP] {e}", flush=True)
         return None, 0.0, 0.0, "none"
