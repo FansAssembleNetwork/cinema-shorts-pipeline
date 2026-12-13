@@ -479,9 +479,9 @@ def build_audio_track(beats, cfg, music_theme, music_query, work_dir, universe_s
     base_dur = sum(beat_durs)
     stinger_wav, stinger_dur, stinger_split, stinger_src = None, 0.0, 0.0, "none"
     # Keep Shorts safely under 59.5s even with the Marvel stinger
-    if is_marvel and base_dur < 56.8:
+    if is_marvel and base_dur < 68.0:
         stinger_wav, stinger_dur, stinger_split, stinger_src = _build_marvel_stinger_audio(v_main, work_dir)
-        if stinger_wav and base_dur + stinger_dur > 59.5:
+        if stinger_wav and base_dur + stinger_dur > 72.0:
             stinger_wav, stinger_dur, stinger_split, stinger_src = None, 0.0, 0.0, "skipped_len"
     if isinstance(stinger_out, dict):
         stinger_out.update({"dur": stinger_dur, "split_s": stinger_split, "source": stinger_src})

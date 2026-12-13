@@ -2196,7 +2196,7 @@ def _fetch_tmdb_logo_png(titles_to_try, work_dir):
                 bbox = im.getbbox()
                 if bbox:
                     im = im.crop(bbox)
-                max_w, max_h = 620, 185
+                max_w, max_h = 560, 155
                 scale = min(max_w / max(1, im.width), max_h / max(1, im.height))
                 nw, nh = max(40, int(im.width * scale)), max(24, int(im.height * scale))
                 im = im.resize((nw, nh), Image.Resampling.LANCZOS)
@@ -2731,7 +2731,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
             logo_dur = min(dur, 3.2)
             fade_st = max(0.35, logo_dur - 0.35)
             fc.append(f"[{next_in}:v]format=rgba,fade=t=out:st={fade_st:.3f}:d=0.35:alpha=1[b0logo]")
-            fc.append(f"[{curr}][b0logo]overlay=(W-w)/2:145:enable='lte(t,{logo_dur:.3f})'[clogo]")
+            fc.append(f"[{curr}][b0logo]overlay=(W-w)/2:1330:enable='lte(t,{logo_dur:.3f})'[clogo]")
             curr = "clogo"
             next_in += 1
 
