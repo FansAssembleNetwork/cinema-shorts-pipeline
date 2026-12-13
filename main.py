@@ -49,6 +49,7 @@ def run_pipeline():
     explicit_slot = request.args.get("slot", "").strip().upper()
     if explicit_slot in ("113", "NON_MARVEL", "NONMARVEL"):
         explicit_slot = "A113"
+    franchise_filter = request.args.get("franchise", "").strip()
 
     try:
         print(f"[STAGE 1] Reading Sheets (mode={mode}, slot={explicit_slot or 'auto'})", flush=True)
@@ -59,7 +60,7 @@ def run_pipeline():
 
         slot_tag, publish_at_iso = detect_slot_and_publish_time(explicit_slot=explicit_slot, is_preview=is_preview)
         print(f"[STAGE 2] Selecting topic for slot={slot_tag} (+{time.time()-t_start:.1f}s)", flush=True)
-        topic = select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls)
+        topic = select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, franchise_filter=franchise_filter)
 
         print(f"[STAGE 3] Generating script for {topic['upcoming_title']} (+{time.time()-t_start:.1f}s)", flush=True)
         script = generate_validated_script(topic, cfg, past_entries)
@@ -165,7 +166,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v20.1", "brand": "Fans Assemble Network (F.A.N.)",
+            "status": "success", "version": "v20.2", "brand": "Fans Assemble Network (F.A.N.)",
             "elapsed_sec": elapsed, "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "universe_slug": universe_slug,
             "marvel_stinger": bool(stinger_info.get("dur")), "music_query": music_query,

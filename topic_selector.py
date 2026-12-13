@@ -510,37 +510,77 @@ def _fetch_reddit_theories(query):
     return results[:5]
 
 
-def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls):
-    """Strict 50/50 Earth-616 split: Slot 616 = 100% Marvel, Slot A113 = 0% Marvel."""
+def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, franchise_filter=""):
+    """Strict 50/50 Earth-616 split: Slot 616 = 100% Marvel, Slot A113 = 0% Marvel (with optional test franchise_filter)."""
     universes, calendar_items = load_universe_strategy_tables(sheets_svc)
     is_marvel_slot = (slot_tag == "616")
+    ff = (franchise_filter or "").strip().lower()
 
-    # 1. Resolve a matching PENDING_PART2 cliffhanger in its own slot (Marvel -> 616, Non-Marvel -> A113)
-    pending = get_pending_part2(sheets_svc, want_marvel=is_marvel_slot)
-    if pending:
-        p2_extra = f"{pending['cliffhanger_hook']} {pending['resolution_notes']}"
-        matched_entry = _match_pool_entry(pending["franchise"], pending["part1_title"], p2_extra)
-        p2_tmdb = matched_entry[3] if matched_entry else ("Avengers: Endgame" if is_marvel_slot else pending["franchise"].split("(")[0].strip())
-        return {
-            "slot_tag": slot_tag,
-            "story_mode": "PART2_RESOLUTION",
-            "content_pillar": "SCENE_DECODE_TO_THEORY",
-            "franchise": pending["franchise"],
-            "upcoming_title": pending["part1_title"],
-            "tmdb_fallback": p2_tmdb,
-            "theory_angle": pending["resolution_notes"],
-            "canon_facts": _lookup_canon_facts(pending["franchise"], pending["part1_title"], p2_extra),
-            "part1_title": pending["part1_title"],
-            "cliffhanger_hook": pending["cliffhanger_hook"],
-            "queue_row_number": pending["row_number"],
-            "music_theme": detect_music_theme(pending["franchise"], pending["part1_title"]),
-            "live_clues": [],
-            "is_rumor": False,
-        }
+    # 1. Resolve a matching PENDING_PART2 cliffhanger in its own slot (skip when explicit franchise_filter is requested)
+    if not ff:
+        pending = get_pending_part2(sheets_svc, want_marvel=is_marvel_slot)
+        if pending:
+            p2_extra = f"{pending['cliffhanger_hook']} {pending['resolution_notes']}"
+            matched_entry = _match_pool_entry(pending["franchise"], pending["part1_title"], p2_extra)
+            p2_tmdb = matched_entry[3] if matched_entry else ("Avengers: Endgame" if is_marvel_slot else pending["franchise"].split("(")[0].strip())
+            return {
+                "slot_tag": slot_tag,
+                "story_mode": "PART2_RESOLUTION",
+                "content_pillar": "SCENE_DECODE_TO_THEORY",
+                "franchise": pending["franchise"],
+                "upcoming_title": pending["part1_title"],
+                "tmdb_fallback": p2_tmdb,
+                "theory_angle": pending["resolution_notes"],
+                "canon_facts": _lookup_canon_facts(pending["franchise"], pending["part1_title"], p2_extra),
+                "part1_title": pending["part1_title"],
+                "cliffhanger_hook": pending["cliffhanger_hook"],
+                "queue_row_number": pending["row_number"],
+                "music_theme": detect_music_theme(pending["franchise"], pending["part1_title"]),
+                "live_clues": [],
+                "is_rumor": False,
+            }
 
     recent_20 = past_entries[-40:]
 
-    if is_marvel_slot:
+    def _resolve_tmdb_fb(title_str):
+        low = (title_str or "").lower()
+        if "dune" in low:
+            return "Dune: Part Two"
+        if "harry potter" in low:
+            return "Harry Potter and the Philosopher's Stone"
+        if "batman" in low:
+            return "The Batman"
+        if "godzilla" in low or "kong" in low or "monsterverse" in low:
+            return "Godzilla x Kong: The New Empire"
+        return (title_str or "").split("(")[0].strip()
+
+    if ff:
+        # Explicit franchise override (e.g. ?franchise=Godzilla)
+        cal_hits = [
+            c for c in calendar_items
+            if ff in f"{c.get('franchise', '')} {c.get('title', '')}".lower()
+        ]
+        pool_hits = [
+            m for m in (list(MARVEL_PRIORITY_POOL) + list(NON_MARVEL_FALLBACK_POOL))
+            if ff in f"{m[0]} {m[1]} {m[4]}".lower()
+        ]
+        if cal_hits:
+            chosen = random.choice(cal_hits)
+            fran, up_title, rel_date = chosen["franchise"], chosen["title"], chosen.get("release_date", "2026-2027")
+            tmdb_fb = _resolve_tmdb_fb(up_title)
+            u_match = next((u for u in universes if u["franchise"].lower() in fran.lower()), None)
+            angle = (u_match or {}).get("theory_angle", "Hidden scene clues, canon lore details, and grounded theories")
+            canon_facts = _lookup_canon_facts(fran, up_title)
+        elif pool_hits:
+            fran, up_title, rel_date, tmdb_fb, angle, canon_facts = random.choice(pool_hits)
+        else:
+            fran = franchise_filter.strip()
+            up_title = "Godzilla x Kong: Supernova" if ("godzilla" in ff or "kong" in ff) else fran
+            rel_date = "2026-2027"
+            tmdb_fb = _resolve_tmdb_fb(up_title)
+            angle = "Hidden scene clues, canon lore details, and grounded theories"
+            canon_facts = _lookup_canon_facts(fran, up_title)
+    elif is_marvel_slot:
         # Slot 616 (6:16 PM IST): 100% Marvel only
         fresh_marvel = [m for m in MARVEL_PRIORITY_POOL if not is_duplicate_topic(m[4], "", recent_20, past_urls)]
         fran, up_title, rel_date, tmdb_fb, angle, canon_facts = random.choice(fresh_marvel or MARVEL_PRIORITY_POOL)
@@ -559,14 +599,7 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls):
         if chosen_pool:
             chosen = random.choice(chosen_pool[:8])
             fran, up_title, rel_date = chosen["franchise"], chosen["title"], chosen.get("release_date", "2026-2027")
-            if "dune" in up_title.lower():
-                tmdb_fb = "Dune: Part Two"
-            elif "harry potter" in up_title.lower():
-                tmdb_fb = "Harry Potter and the Philosopher's Stone"
-            elif "batman" in up_title.lower():
-                tmdb_fb = "The Batman"
-            else:
-                tmdb_fb = up_title.split("(")[0].strip()
+            tmdb_fb = _resolve_tmdb_fb(up_title)
             u_match = next((u for u in universes if u["franchise"].lower() in fran.lower()), None)
             angle = (u_match or {}).get("theory_angle", "Hidden scene clues, canon lore details, and grounded theories")
             canon_facts = _lookup_canon_facts(fran, up_title)
@@ -597,7 +630,7 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls):
 
     cliffhanger_cfg = cfg.get("CLIFFHANGER_MODE", "AUTO").upper()
     pending_exists = get_pending_part2(sheets_svc, want_marvel=is_marvel_slot) is not None
-    trigger_part1 = (slot_tag == "616" and not pending_exists and cliffhanger_cfg != "OFF")
+    trigger_part1 = (slot_tag == "616" and not ff and not pending_exists and cliffhanger_cfg != "OFF")
 
     return {
         "slot_tag": slot_tag,
