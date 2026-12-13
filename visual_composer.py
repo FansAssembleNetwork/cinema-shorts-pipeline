@@ -771,8 +771,16 @@ _MASKED_ICON_RE = re.compile(
 
 
 def _enhance_cinematic_ai_prompt(prompt_text, state=None):
-    """Build rich, film-accurate single-frame 9:16 prompt with layered environment detail and distinct camera angles per beat."""
+    """Build ultra-detailed, film-accurate single-frame 9:16 prompt with layered textures and zero actor-name safety triggers."""
     base = _sanitize_flux_prompt(prompt_text)
+    # Strip real actor names so Cloudflare FLUX never trips celebrity likeness 400 flags
+    base = re.sub(
+        r"\b(robert downey jr\.?|robert downey junior|rdj|chris evans|benedict cumberbatch|tom holland|hugh jackman|ryan reynolds|elizabeth olsen|scarlett johansson|chris hemsworth|mark ruffalo)\b",
+        "",
+        base,
+        flags=re.IGNORECASE,
+    )
+    base = re.sub(r"\s+", " ", base).strip(" ,.-")
     beat_low = base.lower()
     world_low = f"{beat_low} {(state or {}).get('fallback_entity', '')}".lower()
 
@@ -785,8 +793,12 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
          "Dormammu: colossal cosmic entity towering inside swirling violet-and-obsidian fractal space, immense face formed of shifting dark-purple cosmic energy ridges and burning incandescent violet eyes surrounded by floating geometric astral monoliths"),
         (("doctor doom", "victor von doom", "dr doom"),
          "Doctor Doom: menacing armored sovereign in a battle-scarred riveted brushed-steel faceplate with shadowed eye slits, heavy rough-woven dark forest-green hooded wool cloak over dark gunmetal Latverian tech-plate armor with aged brass clasps, crackling emerald-green arcane energy surging around his armored gauntlet inside a dark stormy mist-shrouded iron citadel or fractured green-lit multiverse void (strictly NO orange Doctor Strange sling-ring portal, NO bright sunlit medieval castle)"),
+        (("nano gauntlet", "infinity stones", "infinity gauntlet", "snap"),
+         "Nano Gauntlet: extreme cinematic close-up of battle-scarred crimson-and-gold interlocking nanotech armor gauntlet holding six blindingly radiant faceted Infinity Stones embedded in the knuckles, intense golden-violet energy lightning veining up the scratched metal forearm, drifting embers and dark smoky battlefield bokeh"),
         (("tony stark", "iron man"),
-         "Tony Stark / Iron Man: battle-damaged dark-crimson and brushed-gold nanotech superhero armor with glowing blue-white chest arc reactor, scuffed metallic plates and drifting embers on a smoky overcast nocturnal battlefield"),
+         "Iron Man armor: battle-damaged dark-crimson and brushed-gold interlocking nanotech superhero armor with glowing blue-white chest arc reactor, micro-scratched metallic plates, scorched seams, and drifting embers on a smoky overcast nocturnal battlefield"),
+        (("time heist", "quantum", "sacred timeline", "branching timeline"),
+         "Quantum Timeline Rupture: luminous golden-blue braided quantum timeline filaments fracturing in dark cosmic space, high-detail metallic quantum tunnel rings emitting refracted prismatic light and floating crystalline time shards"),
         (("paradox", "tva", "time variance authority"),
          "TVA Control Room: sleek 1970s retro-futuristic wood-paneled Time Variance Authority command deck with warm amber-gold CRT timeline monitors, holographic golden branching sacred timeline filaments, and atmospheric moody tungsten cinema lighting"),
         (("loki", "god of stories"),
@@ -844,7 +856,7 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
         if any(re.search(rf"\b{re.escape(k)}\b", beat_low) for k in kws):
             env_hits.append(spec)
 
-    world_spec = "IMAX 65mm anamorphic cinema still, f/1.4 shallow bokeh, dense foreground and background practical detail, crisp tactile textures, dramatic rim lighting, deep shadow falloff"
+    world_spec = "IMAX 65mm anamorphic cinema still, f/1.4 shallow bokeh, hyper-detailed practical surfaces, micro-scratches on metal, realistic woven fabric threads, volumetric rim lighting, deep shadow falloff"
     for kws, spec in _WORLD_CINEMA_BIBLE:
         if any(re.search(rf"\b{re.escape(k)}\b", world_low) for k in kws):
             world_spec = spec
@@ -864,15 +876,15 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
     if env_hits:
         parts.append(" ".join(env_hits) + ".")
     parts.append(
-        "Rich layered foreground, midground, and atmospheric background detail with practical volumetric lighting, "
-        "airborne sparks or dust motes, realistic wet reflections and fabric/metal wear (never an empty black void or generic fantasy scene)."
+        "Ultra-crisp layered foreground, midground, and atmospheric background detail with practical volumetric lighting, "
+        "airborne sparks, dust motes, realistic reflections, weathered metal and cloth textures (never flat CGI, never an empty void)."
     )
     parts.append(f"Cinematography: {world_spec}.")
     parts.append(
         "One unified uninterrupted borderless vertical 9:16 photograph filling top edge to bottom edge, "
-        "authentic 35mm film grain, strictly NO text, NO letters, NO runes, NO split-screen collage."
+        "authentic 35mm Kodak film grain, strictly NO text, NO words, NO letters, NO captions, NO runes, NO split-screen."
     )
-    return " ".join(parts)[:2150]
+    return " ".join(parts)[:2200]
 
 
 
@@ -914,7 +926,7 @@ _CF_FLUX_LOCK = threading.Lock()
 
 
 def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
-    """Generate unified single-frame 9:16 image via serialized FLUX.2 [klein] 4B -> FLUX.1 [schnell] steps=4."""
+    """Generate high-detail single-frame 9:16 image via serialized FLUX.2 [klein] 4B -> FLUX.1 [schnell] steps=6."""
     import base64
     from io import BytesIO
     from PIL import Image, ImageEnhance, ImageOps
@@ -929,6 +941,18 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
         return None
 
     full_prompt = _enhance_cinematic_ai_prompt(prompt_text, state=state)
+    safe_retry_core = re.sub(
+        r"\b(blood|dead|kill|corpse|biological|flesh|weapon|sacrifice|actor|robert downey jr\.?|rdj|chris evans|tom holland|hugh jackman)\b",
+        "cosmic energy",
+        _sanitize_flux_prompt(prompt_text),
+        flags=re.IGNORECASE,
+    )
+    safe_retry_prompt = (
+        f"Single unified full-bleed theatrical sci-fi movie still: {safe_retry_core}. "
+        f"Ultra-detailed weathered metallic armor, intricate costume fabric weave, glowing cosmic energy sparks, "
+        f"rich layered atmospheric background, dramatic volumetric rim lighting, f/1.4 shallow bokeh, "
+        f"shot on IMAX 65mm cinema lens, crisp 35mm film grain, strictly NO text, NO letters, NO words."
+    )
     headers = {"Authorization": f"Bearer {cf_tok}"}
 
     def _save_cf_resp(resp):
@@ -943,9 +967,9 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
             return False
         im = Image.open(BytesIO(raw_bytes)).convert("RGB")
         im = ImageOps.fit(im, (VIDEO_W, VIDEO_H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.36))
-        im = ImageEnhance.Sharpness(im).enhance(1.08)
-        im = ImageEnhance.Contrast(im).enhance(1.04)
-        im.save(out_jpg, "JPEG", quality=94)
+        im = ImageEnhance.Sharpness(im).enhance(1.12)
+        im = ImageEnhance.Contrast(im).enhance(1.05)
+        im.save(out_jpg, "JPEG", quality=95)
         return os.path.exists(out_jpg) and os.path.getsize(out_jpg) > 15000
 
     def _is_daily_exhausted(resp_text):
@@ -958,11 +982,7 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
 
         if not force_flux1 and not (state and state.get("flux2_unavailable")):
             url_f2 = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-2-klein-4b"
-            f2_prompts = [
-                full_prompt,
-                f"Single unified full-bleed atmospheric theatrical photograph illustrating: {_sanitize_flux_prompt(prompt_text)}. Moody rim lighting, f/1.4 shallow bokeh, IMAX 65mm film grain, clean borderless frame.",
-            ]
-            for attempt_i, fp in enumerate(f2_prompts):
+            for attempt_i, fp in enumerate((full_prompt, safe_retry_prompt)):
                 try:
                     r2 = requests.post(
                         url_f2,
@@ -987,7 +1007,6 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
                             if state is not None:
                                 state["cf_quota_hit"] = True
                             return None
-                        # Per-model / burst 429 -> pause briefly & fall back to FLUX.1 instead of aborting AI
                         time.sleep(2.0)
                         break
                     if r2.status_code in (401, 403, 404):
@@ -1006,7 +1025,7 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
                 r1 = requests.post(
                     url_f1,
                     headers={**headers, "Content-Type": "application/json"},
-                    json={"prompt": full_prompt, "steps": 4},
+                    json={"prompt": full_prompt if try_i == 0 else safe_retry_prompt, "steps": 6},
                     timeout=(6, 32),
                 )
                 if r1.status_code == 200 and _save_cf_resp(r1):
@@ -1245,7 +1264,7 @@ def _pick_clean_yt_candidate(lines):
 
 
 def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=7, focus_out=None):
-    """Score widescreen stills strictly for candid live-action movie frames (rejecting promo posters/logos) and return exact named-character (focus_x, focus_y)."""
+    """Score widescreen stills strictly for crisp candid live-action movie frames (rejecting posters, distant blurry faces, and unmentioned villains)."""
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state["vision_blocked"]:
         return None
@@ -1258,17 +1277,17 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
     prompt_text = (
         f"Narration: '{narration}'\n"
         f"Expected movie/TV scene: '{expected_subject}'\n"
-        "Pick the single best CANDID LIVE-ACTION MOVIE/SERIES SCREENCAP that directly matches this narration.\n"
+        "Pick the single best CRISP CANDID LIVE-ACTION MOVIE/SERIES SCREENCAP that directly matches this narration.\n"
         "AUTOMATIC HARD REJECT (score <= 2 — NEVER PICK EVEN IF TEXTLESS OR 4K):\n"
         "- Theatrical posters, floating-head ensemble collages, symmetrical promotional key art, or shattered-mirror poster art.\n"
         "- Emblem/logo wallpapers (e.g. slashed Deadpool logo, Avengers 'A' symbol, metallic/bronze tribute statue posters).\n"
-        "- Comic-book drawings, painted promo illustrations, title cards, overlaid text/logos, or dark blurry frames.\n"
-        "STRICT NAMED-CHARACTER & VERTICAL CROP RULE (score <= 3 and REJECT):\n"
-        "- If the narration or expected scene names a specific character (e.g. Doctor Strange, Agent Paradox, Tony Stark, Logan, Loki, Clea), "
-        "THAT exact character MUST be clearly visible and unobstructed.\n"
-        "- NEVER pick a frame where a DIFFERENT unmentioned co-star (e.g. Wanda when talking about Strange) dominates the vertical crop.\n"
+        "- Comic-book drawings, painted promo illustrations, title cards, overlaid text/logos.\n"
+        "STRICT QUALITY & CHARACTER MATCH RULE (score <= 3 and REJECT):\n"
+        "- If the narration or expected scene names a specific character (e.g. Tony Stark, Doctor Strange, Loki, Logan, Clea), "
+        "THAT exact character MUST be in sharp focus as a close-up or medium shot — REJECT wide battle frames where the character is tiny, dark, or blurry in the background!\n"
+        "- NEVER pick a frame dominated by an UNMENTIONED character or villain (e.g. NEVER pick Thanos when narration is about the Time Heist/Multiverse without mentioning Thanos, and NEVER pick Wanda when talking about Strange).\n"
         "- Measure focus_x (0.05=far left, 0.50=center, 0.95=far right) and focus_y (0.20=upper, 0.38=mid) pointing STRICTLY to the NAMED character's face.\n"
-        "Score 7-10 ONLY if it is a genuine candid in-movie camera frame (NOT a poster/collage/logo) where a 9:16 crop centered on (focus_x, focus_y) cleanly frames the subject.\n"
+        "Score 7-10 ONLY if it is a sharp, well-lit candid in-movie frame (NOT a poster/collage/logo) where a 9:16 crop centered on (focus_x, focus_y) cleanly frames the exact subject.\n"
         'Return STRICT JSON: {"best_index": 0, "score": 1-10, "focus_x": 0.5, "focus_y": 0.34}.'
     )
     parts.append({"text": prompt_text})
@@ -1883,6 +1902,12 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     last_idx = state.get("last_idx", -1)
     is_human = False if (idx == last_idx and vmode == "ai_scene") else _is_human_character_beat(beat, idx=idx)
 
+    # Route unfilmed Doomsday / Nano Gauntlet / Time Heist / Quantum fracture beats straight to FLUX AI
+    combined_low = f"{expected} {narration}".lower()
+    if idx > 0 and any(k in combined_low for k in ("doctor doom", "victor von doom", "nano gauntlet", "time heist", "biological data", "multiverse glitch", "adjacent realities", "local timeline")):
+        is_human = False
+        vmode = "ai_scene"
+
     cand_entities = []
     for ent_name in (entity, state.get("fallback_entity", "")):
         if ent_name and ent_name not in cand_entities:
@@ -1930,7 +1955,10 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             os.replace(chosen_cp, out_jpg)
             return True
 
-    def _try_real_stills(min_vis_score=6, batch_size=6, offset=0):
+    def _try_real_stills(min_vis_score=7, batch_size=6, offset=0):
+        # NEVER blindly grab unverified TMDB stills (e.g. Endgame posters) when Vision is unavailable -> fall through to FLUX AI
+        if state.get("vision_blocked"):
+            return None
         unused = _gather_unused_stills()
         batch = unused[offset:offset + batch_size]
         if not batch:
@@ -1955,24 +1983,22 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         if not cand_items:
             return None
 
-        best_i = None
         focus_map = {}
-        if not state["vision_blocked"]:
-            best_i = _vision_pick_best_image(
-                [ws_p for _, _, ws_p, _ in cand_items],
-                expected, narration, state,
-                min_score=min_vis_score,
-                focus_out=focus_map,
-            )
-        if best_i is None and state["vision_blocked"]:
-            best_i = 0
+        best_i = _vision_pick_best_image(
+            [ws_p for _, _, ws_p, _ in cand_items],
+            expected, narration, state,
+            min_score=min_vis_score,
+            focus_out=focus_map,
+        )
         if best_i is not None:
             chosen_ent, chosen_key, chosen_ws, raw_bytes = cand_items[best_i]
             cropped_p = os.path.join(work_dir, f"tmdb_crop_{idx:02d}_{offset}_{best_i}.jpg")
             fx = focus_map.get("x")
             fy = focus_map.get("y", 0.34)
             if _frame_image_9x16(raw_bytes, cropped_p, focus_x=fx, focus_y=fy, min_w=1500, min_h=780):
-                if not _vision_verify_cropped_still(cropped_p, expected, narration, state):
+                # Run post-crop check on off-center human crops without overloading Vision RPM on centered scenes
+                need_post_check = is_human and (fx is None or abs(fx - 0.5) > 0.10)
+                if need_post_check and not _vision_verify_cropped_still(cropped_p, expected, narration, state):
                     print(f"[CROP REJECT] beat={idx} rejected poster/logo/wrong 9:16 crop ({chosen_key})", flush=True)
                     return None
                 if _try_claim_image(cropped_p, chosen_key, ws_preview_path=chosen_ws, max_dist=15):
@@ -1981,7 +2007,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                     return idx, out_jpg, False, f"real_tmdb_still:{chosen_ent}", chosen_key
         return None
 
-    # 1. REAL MOVIE/CAST STILLS FIRST for Beat 0 + ALL human-character / real_scene beats (up to 18 Vision-checked stills)
+    # 1. REAL MOVIE/CAST STILLS FIRST for Beat 0 + Vision-verified human-character / real_scene beats
     if is_human or vmode == "real_scene":
         if idx < last_idx and state.get("vault_clips_left", 0) > 0 and cand_entities:
             vault_mp4 = os.path.join(work_dir, f"vault_clip_{idx:02d}.mp4")
@@ -1991,55 +2017,32 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if v_path:
                 return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
-        first_min = 7
-        hit = _try_real_stills(min_vis_score=first_min, batch_size=6, offset=0)
+        hit = _try_real_stills(min_vis_score=7, batch_size=6, offset=0)
         if hit:
             return hit
 
-        if is_human:
+        if is_human and not state.get("vision_blocked"):
             hit2 = _try_real_stills(min_vis_score=7, batch_size=6, offset=6)
             if hit2:
                 return hit2
 
-            hit3 = _try_real_stills(min_vis_score=7, batch_size=6, offset=12)
-            if hit3:
-                return hit3
-
-            # ONLY use unverified cast still if Vision API itself is down (never paste wrong character like Wanda when Vision rejected!)
-            if state.get("vision_blocked"):
-                unused_any = _gather_unused_stills()
-                for u_i, (ent_name, u) in enumerate(unused_any[:8]):
-                    try:
-                        r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 7))
-                        if r.status_code != 200 or len(r.content) <= 20000:
-                            continue
-                        ws_p = os.path.join(work_dir, f"cast_ws_{idx:02d}_{u_i}.jpg")
-                        tmp_cp = os.path.join(work_dir, f"cast_cand_{idx:02d}_{u_i}.jpg")
-                        if _make_widescreen_preview(r.content, ws_p) and _frame_image_9x16(r.content, tmp_cp):
-                            mkey = _still_media_key(u)
-                            if _try_claim_image(tmp_cp, mkey, ws_preview_path=ws_p, max_dist=10):
-                                return idx, out_jpg, False, f"real_tmdb_cast:{ent_name}", mkey
-                    except Exception:
-                        continue
-
-    # 2. CINEMATIC FLUX AI (explicit AI beats OR automatic HD fallback with full scene + character detail)
+    # 2. CINEMATIC FLUX AI (explicit AI beats OR automatic HD fallback — NEVER append raw spoken narration!)
     safe_ai_prompt = ai_prompt or expected
-    if expected and expected.lower() not in safe_ai_prompt.lower():
+    if expected and expected.lower() not in safe_ai_prompt.lower() and len(safe_ai_prompt.split()) < 22:
         safe_ai_prompt = f"{expected}. {safe_ai_prompt}"
-    if narration and len(safe_ai_prompt.split()) < 30:
-        safe_ai_prompt = f"{safe_ai_prompt}. Live-action movie moment depicting: {narration}"
 
     ai_tmp = os.path.join(work_dir, f"ai_cand_{idx:02d}.jpg")
     ai_tag = _generate_ai_scene(safe_ai_prompt, ai_tmp, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
     if ai_tag and os.path.exists(ai_tmp):
-        ok_vis, fix_hint = _vision_verify_ai_image(ai_tmp, expected, narration, state)
-        if not ok_vis and not state.get("cf_quota_hit"):
-            retry_tmp = os.path.join(work_dir, f"ai_retry_{idx:02d}.jpg")
-            retry_prompt = f"{safe_ai_prompt}. CRITICAL ACCURACY FIX: {fix_hint or 'Single continuous full-bleed theatrical movie frame matching authentic film design.'}"
-            retry_tag = _generate_ai_scene(retry_prompt, retry_tmp, beat_idx=idx, state=state, is_explicit_ai=True)
-            if retry_tag and os.path.exists(retry_tmp):
-                os.replace(retry_tmp, ai_tmp)
-                ai_tag = f"{retry_tag}_vfix"
+        if not state.get("vision_blocked"):
+            ok_vis, fix_hint = _vision_verify_ai_image(ai_tmp, expected, narration, state)
+            if not ok_vis and not state.get("cf_quota_hit"):
+                retry_tmp = os.path.join(work_dir, f"ai_retry_{idx:02d}.jpg")
+                retry_prompt = f"{safe_ai_prompt}. CRITICAL ACCURACY FIX: {fix_hint or 'Single continuous full-bleed theatrical movie frame matching authentic film design.'}"
+                retry_tag = _generate_ai_scene(retry_prompt, retry_tmp, beat_idx=idx, state=state, is_explicit_ai=True)
+                if retry_tag and os.path.exists(retry_tmp):
+                    os.replace(retry_tmp, ai_tmp)
+                    ai_tag = f"{retry_tag}_vfix"
 
         with _SESSION_DEDUP_LOCK:
             h_ai = _compute_dhash(ai_tmp)
@@ -2049,7 +2052,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_nonhuman_fallback"
         return idx, out_jpg, False, tag, None
 
-    # 3. Last-resort strictly UNIQUE real TMDB still (ZERO repeats allowed in the same Short)
+    # 3. Last-resort strictly UNIQUE real TMDB still (ONLY if FLUX AI itself failed/exhausted quota)
     for ent_name in cand_entities:
         for u_i, u in enumerate((entity_cache.get(ent_name) or {}).get("stills", [])):
             ukey = _still_media_key(u)
@@ -2063,7 +2066,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 ws_p = os.path.join(work_dir, f"last_ws_{idx:02d}_{u_i}.jpg")
                 tmp_cp = os.path.join(work_dir, f"last_cand_{idx:02d}_{u_i}.jpg")
                 if _make_widescreen_preview(r.content, ws_p) and _frame_image_9x16(r.content, tmp_cp):
-                    if _try_claim_image(tmp_cp, ukey, ws_preview_path=ws_p, max_dist=10):
+                    if _try_claim_image(tmp_cp, ukey, ws_preview_path=ws_p, max_dist=15):
                         return idx, out_jpg, False, f"real_tmdb_unique:{ent_name}", ukey
             except Exception:
                 continue
