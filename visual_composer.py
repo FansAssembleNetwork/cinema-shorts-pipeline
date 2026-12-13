@@ -153,9 +153,21 @@ def _frame_image_9x16(img_bytes, out_jpg, focus_x=None, focus_y=0.34, *args, **k
         min_h = int(kwargs.get("min_h", 360))
         if im.width < min_w or im.height < min_h:
             return False
-        fx = _estimate_focus_x_pillow(im) if focus_x is None else max(0.14, min(0.86, float(focus_x)))
-        fy = max(0.18, min(0.55, float(focus_y if focus_y is not None else 0.34)))
-        framed = ImageOps.fit(im, (VIDEO_W, VIDEO_H), method=Image.Resampling.LANCZOS, centering=(fx, fy))
+        fx = _estimate_focus_x_pillow(im) if focus_x is None else max(0.08, min(0.92, float(focus_x)))
+        fy = max(0.16, min(0.58, float(focus_y if focus_y is not None else 0.34)))
+        target_ratio = VIDEO_W / float(VIDEO_H)
+        src_ratio = im.width / float(im.height)
+        if src_ratio > target_ratio:
+            crop_h = im.height
+            crop_w = min(im.width, max(1, int(round(crop_h * target_ratio))))
+            x0 = int(round(max(0, min(im.width - crop_w, fx * im.width - crop_w / 2.0))))
+            y0 = 0
+        else:
+            crop_w = im.width
+            crop_h = min(im.height, max(1, int(round(crop_w / target_ratio))))
+            x0 = 0
+            y0 = int(round(max(0, min(im.height - crop_h, fy * im.height - crop_h / 2.0))))
+        framed = im.crop((x0, y0, x0 + crop_w, y0 + crop_h)).resize((VIDEO_W, VIDEO_H), Image.Resampling.LANCZOS)
         framed = ImageEnhance.Sharpness(framed).enhance(1.12)
         framed = ImageEnhance.Contrast(framed).enhance(1.06)
         framed = ImageEnhance.Color(framed).enhance(1.05)
@@ -759,10 +771,30 @@ _MASKED_ICON_RE = re.compile(
 
 
 def _enhance_cinematic_ai_prompt(prompt_text, state=None):
-    """Build single-frame macro-cinematic 9:16 prompt; guarantees each character gets at most ONE hero pose per Short."""
+    """Build rich, film-accurate single-frame 9:16 prompt with layered environment detail and distinct camera angles per beat."""
     base = _sanitize_flux_prompt(prompt_text)
     beat_low = base.lower()
     world_low = f"{beat_low} {(state or {}).get('fallback_entity', '')}".lower()
+
+    extra_char_bible = (
+        (("doctor strange", "stephen strange", "sorcerer supreme"),
+         "Doctor Strange: rugged man in his 40s with neat dark goatee and silver-streaked temples, layered dark-navy textured mystic sorcerer tunic with stitched cloth sashes, billowing crimson Cloak of Levitation with sculpted high gold-trimmed collar, weathered bronze Eye of Agamotto amulet, glowing golden-orange Eldritch mandala sparks orbiting his hands (strictly live-action superhero film costume, NO wooden wizard staff, NO pointy hat)"),
+        (("clea",),
+         "Clea: fierce pale platinum-blonde woman in a sleek textured dark-violet and gunmetal paneled superhero battle suit with subtle geometric silver-purple armor accents and flowing violet cape, gripping a blazing violet-white crystalline mystic blade slicing a jagged electrified dimensional rift in mid-air"),
+        (("dormammu",),
+         "Dormammu: colossal cosmic entity towering inside swirling violet-and-obsidian fractal space, immense face formed of shifting dark-purple cosmic energy ridges and burning incandescent violet eyes surrounded by floating geometric astral monoliths"),
+        (("doctor doom", "victor von doom", "dr doom"),
+         "Doctor Doom: menacing armored figure in a battle-scarred riveted brushed-steel faceplate with shadowed eye slits, heavy rough-woven dark forest-green hooded wool cloak over gunmetal plate armor and aged brass clasps"),
+        (("loki", "god of stories"),
+         "Loki: lean pale man with windswept shoulder-length black hair in weathered dark-emerald woven linen and leather robes with aged gold clasps, gripping luminous emerald-gold braided timeline light strands in cosmic shadow"),
+    )
+
+    extra_env_bible = (
+        (("dark dimension",),
+         "Environment: surreal Marvel Dark Dimension packed with floating iridescent violet, magenta, and obsidian fractal crystal monoliths, impossible inverted gravity shards, glowing cosmic dust nebulae and refracted violet light shafts (NO medieval stone castle, NO wax candles, NO clip-art runes)"),
+        (("incursion", "timeline collision", "multiverse collapse", "fractured reality", "cosmic rift", "violet portal", "purple portal"),
+         "Environment: catastrophic sky-splitting multiversal incursion where fractured city skylines bleed upside-down into each other through torn blazing crimson-and-violet dimensional shockwaves, floating concrete debris, glowing atmospheric haze and volumetric light rays"),
+    )
 
     suppress_base = {
         "spacegodzilla": "godzilla",
@@ -781,13 +813,16 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
     }
     suppressed = set()
     char_hits = []
-    repeated_char_kws = []
+    env_hits = []
+    max_prev_count = 0
+    matched_keys = set()
 
-    for kws, spec in _CHARACTER_VISUAL_BIBLE:
+    for kws, spec in list(extra_char_bible) + list(_CHARACTER_VISUAL_BIBLE):
         primary_key = kws[0]
-        if primary_key in suppressed:
+        if primary_key in suppressed or primary_key in matched_keys:
             continue
         if any(re.search(rf"\b{re.escape(k)}\b", beat_low) for k in kws):
+            matched_keys.add(primary_key)
             if primary_key in suppress_base:
                 suppressed.add(suppress_base[primary_key])
             prev_count = 0
@@ -796,44 +831,44 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
                     counts = state.setdefault("bible_char_counts", {})
                     prev_count = counts.get(primary_key, 0)
                     counts[primary_key] = prev_count + 1
-            if prev_count == 0:
-                char_hits.append(spec)
-                if len(char_hits) >= 2:
-                    break
-            else:
-                repeated_char_kws.extend(kws)
+            max_prev_count = max(max_prev_count, prev_count)
+            char_hits.append(spec)
+            if len(char_hits) >= 2:
+                break
 
-    world_spec = "IMAX 65mm anamorphic cinema still, f/1.4 ultra-shallow bokeh, crisp tactile textures, dramatic rim lighting, deep moody shadow falloff"
+    for kws, spec in extra_env_bible:
+        if any(re.search(rf"\b{re.escape(k)}\b", beat_low) for k in kws):
+            env_hits.append(spec)
+
+    world_spec = "IMAX 65mm anamorphic cinema still, f/1.4 shallow bokeh, dense foreground and background practical detail, crisp tactile textures, dramatic rim lighting, deep shadow falloff"
     for kws, spec in _WORLD_CINEMA_BIBLE:
         if any(re.search(rf"\b{re.escape(k)}\b", world_low) for k in kws):
             world_spec = spec
             break
 
-    # If this character already appeared in an earlier beat, pivot to a distinct macro prop/portal/environment angle
-    if repeated_char_kws and not char_hits:
-        env_base = base
-        for rk in repeated_char_kws:
-            env_base = re.sub(rf"\b{re.escape(rk)}(?:'s)?\b", "", env_base, flags=re.IGNORECASE)
-        env_base = re.sub(r"\b(she|he|her|his|standing|from behind|over-the-shoulder)\b", "", env_base, flags=re.IGNORECASE)
-        env_base = re.sub(r"\s+", " ", env_base).strip(" ,.-")
-        if len(env_base.split()) < 4:
-            env_base = "glowing dimensional rift and iconic mystical energy surging through atmospheric cinematic architecture"
-        parts = [
-            f"Single continuous full-bleed extreme macro close-up focusing purely on the glowing portal, artifact, energy effect, and atmospheric environment (distinct camera angle, empty of people): {env_base}.",
-            f"Cinematography: {world_spec}.",
-            "One unified uninterrupted borderless vertical photograph filling the entire frame from top edge to bottom edge, seamless atmospheric depth, photorealistic 35mm live-action film grain, clean image without any text.",
-        ]
-        return " ".join(parts)[:1850]
+    camera_angles = (
+        "dramatic medium theatrical hero frame on 50mm anamorphic cinema lens",
+        "dynamic over-the-shoulder action shot on 35mm anamorphic lens showing motion and environment depth",
+        "cinematic low-angle three-quarter theatrical shot on 40mm anamorphic lens with volumetric rim lighting",
+        "tight dramatic close-up focusing on intense action, costume texture, and glowing practical energy on 85mm cinema lens",
+    )
+    shot_framing = camera_angles[max_prev_count % len(camera_angles)]
 
-    parts = [f"Single continuous full-bleed live-action theatrical film frame: {base}."]
+    parts = [f"Single continuous full-bleed theatrical live-action blockbuster film still ({shot_framing}): {base}."]
     if char_hits:
-        parts.append("Authentic film details: " + "; ".join(char_hits) + ".")
+        parts.append("Authentic character and costume detail: " + "; ".join(char_hits) + ".")
+    if env_hits:
+        parts.append(" ".join(env_hits) + ".")
+    parts.append(
+        "Rich layered foreground, midground, and atmospheric background detail with practical volumetric lighting, "
+        "airborne sparks or dust motes, realistic wet reflections and fabric/metal wear (never an empty black void or generic fantasy scene)."
+    )
     parts.append(f"Cinematography: {world_spec}.")
     parts.append(
-        "One unified uninterrupted borderless vertical photograph filling the entire frame from top edge to bottom edge, "
-        "seamless atmospheric depth, photorealistic 35mm live-action film grain, clean image without any text."
+        "One unified uninterrupted borderless vertical 9:16 photograph filling top edge to bottom edge, "
+        "authentic 35mm film grain, strictly NO text, NO letters, NO runes, NO split-screen collage."
     )
-    return " ".join(parts)[:1850]
+    return " ".join(parts)[:2100]
 
 
 
@@ -1206,7 +1241,7 @@ def _pick_clean_yt_candidate(lines):
 
 
 def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=7, focus_out=None):
-    """Score full widescreen stills for exact character & narration accuracy, returning (focus_x, focus_y) for smart 9:16 crop."""
+    """Score full widescreen stills for exact named-character accuracy and return exact (focus_x, focus_y) on THAT character."""
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state["vision_blocked"]:
         return None
@@ -1220,14 +1255,16 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
         f"Narration: '{narration}'\n"
         f"Expected movie/TV scene: '{expected_subject}'\n"
         "Pick the single best live-action photographic movie/series frame that directly matches this narration.\n"
-        "STRICT CHARACTER MATCH RULE (score <= 3 and REJECT): If the narration or expected scene names a specific character "
-        "(e.g. Stephen Strange / Doctor Strange, Clea, Harry Potter, Dumbledore, Kong, Paul Atreides), you MUST REJECT any image "
-        "whose main focus is a DIFFERENT unmentioned character (for example, NEVER pick Wanda / Scarlet Witch when the line is about Stephen Strange or Clea).\n"
-        "ALSO STRICT REJECT (score <= 3): promotional cast posters, floating-head collages, comic-book drawings, painted promo illustrations, "
-        "title cards, overlaid text or logos, blurry out-of-focus background crowds, dark unrecognizable frames, or unrelated movies.\n"
-        "Score 7-10 ONLY if it is a crisp photographic live-action frame showing the exact matching character or scene.\n"
-        "Measure the horizontal and vertical center of the MAIN character's face or primary focal subject in that winning image "
-        "for vertical 9:16 cropping: focus_x (0.15=left, 0.50=center, 0.85=right), focus_y (0.22=upper, 0.38=mid).\n"
+        "STRICT NAMED-CHARACTER & VERTICAL CROP RULE (score <= 3 and REJECT):\n"
+        "- If the narration or expected scene names a specific character (e.g. Doctor Strange / Stephen Strange, Clea, Loki, Thor, Spider-Man), "
+        "THAT exact character MUST be clearly visible and unobstructed in the frame.\n"
+        "- NEVER pick a frame where a DIFFERENT unmentioned character (for example, Wanda / Scarlet Witch when the line is about Doctor Strange or Clea) "
+        "is the main focus or would dominate a narrow vertical 9:16 crop.\n"
+        "- Measure focus_x (0.05=far left, 0.50=center, 0.95=far right) and focus_y (0.20=upper, 0.38=mid) pointing STRICTLY to the NAMED character's face "
+        "— NEVER to a co-star standing beside them!\n"
+        "- ALSO STRICT REJECT (score <= 3): split-character promo composites, floating-head posters, comic drawings, title cards, overlaid text/logos, "
+        "blurry crowds, or frames where the named character is tiny or half-cut at the edge.\n"
+        "Score 7-10 ONLY if a vertical 9:16 crop centered on (focus_x, focus_y) cleanly frames the exact matching character or scene.\n"
         'Return STRICT JSON: {"best_index": 0, "score": 1-10, "focus_x": 0.5, "focus_y": 0.34}.'
     )
     parts.append({"text": prompt_text})
@@ -1244,12 +1281,53 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
             try:
                 fx = float(data.get("focus_x", 0.5))
                 fy = float(data.get("focus_y", 0.34))
-                focus_out["x"] = max(0.14, min(0.86, fx))
-                focus_out["y"] = max(0.18, min(0.55, fy))
+                focus_out["x"] = max(0.08, min(0.92, fx))
+                focus_out["y"] = max(0.16, min(0.58, fy))
             except (TypeError, ValueError):
                 pass
         return bi
     return None
+
+
+def _vision_verify_cropped_still(cropped_path, expected_subject, narration, state):
+    """Post-crop 9:16 verification gate: rejects any vertical crop where the named character was sliced off or replaced by a co-star like Wanda."""
+    if state.get("vision_blocked") or not cropped_path or not os.path.exists(cropped_path):
+        return True
+    from io import BytesIO
+    from PIL import Image
+    try:
+        with Image.open(cropped_path) as im:
+            im = im.convert("RGB")
+            im.thumbnail((420, 740), Image.Resampling.LANCZOS)
+            buf = BytesIO()
+            im.save(buf, "JPEG", quality=82)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        prompt_text = (
+            "You are auditing a FINAL vertical 9:16 movie crop BEFORE publishing.\n"
+            f"Narration: '{narration}'\n"
+            f"Expected subject: '{expected_subject}'\n"
+            "Look ONLY at what is actually visible inside THIS vertical 9:16 image:\n"
+            "1) If the narration or expected subject names a specific character (e.g. Doctor Strange, Clea, Loki, Thor), "
+            "is THAT exact character clearly visible with their face intact and not sliced off the edge?\n"
+            "2) Return ok=false if an unmentioned co-star (such as Wanda / Scarlet Witch when narration is about Doctor Strange) "
+            "dominates the frame instead of the named character.\n"
+            "3) Return ok=false if the main face is cut in half at the left/right edge, heavily blurred, or unrecognizable.\n"
+            'Return STRICT JSON: {"ok": true, "reason": "5-10 word check"}.'
+        )
+        parts = [
+            {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
+            {"text": prompt_text},
+        ]
+        data = _gemini_vision_rest(parts, state)
+        if not isinstance(data, dict):
+            return True
+        ok = bool(data.get("ok", True))
+        if not ok:
+            reason = str(data.get("reason") or "wrong or sliced character")[:90]
+            print(f"[CROP VERIFY FAIL] subject='{expected_subject[:38]}' reason='{reason}'", flush=True)
+        return ok
+    except Exception:
+        return True
 
 
 
@@ -1669,7 +1747,7 @@ _HUMAN_CHARACTER_RE = re.compile(
 
 
 _CAMEO_OR_ZERO_TMDB_RE = re.compile(
-    r"\b(clea|doctor doom|victor von doom|dr\.?\s*doom|galactus|silver surfer|shalla-bal|norrin radd|"
+    r"\b(clea|dormammu|dark dimension|incursion|living tribunal|eternity|watcher|celestial|arishem|doctor doom|victor von doom|dr\.?\s*doom|galactus|silver surfer|shalla-bal|norrin radd|"
     r"sentry|the void|mephisto|knull|carnage|kang|beyonder|franklin richards|ghost rider|moon knight|khonshu|ultron|"
     r"spacegodzilla|space godzilla|destoroyah|mechagodzilla|king ghidorah|mothra|shimo|skar king|"
     r"darkseid|brainiac|lobo|clayface|court of owls|krypto|"
@@ -1736,23 +1814,24 @@ def _is_visual_dup_locked(img_path, state, max_dist=10):
 
 
 def _vision_verify_ai_image(img_path, expected_subject, narration, state):
-    """Verify FLUX.2 AI image matches iconic movie/creature design and catches horned/masked figure glitches."""
+    """Verify FLUX AI image has rich film-accurate detail and catches empty scenes, generic fantasy tropes, or glitchy faces."""
     if state.get("vision_blocked") or not img_path or not os.path.exists(img_path):
         return True, ""
     try:
         with open(img_path, "rb") as f:
             b64 = base64.b64encode(f.read()).decode("ascii")
         prompt_text = (
-            "You are auditing an AI-generated movie theory frame.\n"
+            "You are auditing an AI-generated live-action movie theory frame.\n"
             f"Narration: '{narration}'\n"
             f"Intended subject: '{expected_subject}'\n"
             "Check strictly:\n"
-            "1) Does it clearly depict the intended movie object, creature, or setting?\n"
-            "2) If it depicts a famous monster (Godzilla, SpaceGodzilla, Kong, Sandworm, Dragon), does it match authentic movie anatomy "
-            "(e.g. reptilian dinosaur Godzilla with crocodilian snout and dorsal fins — NOT a humanoid demon with bull horns)?\n"
-            "3) STRICT REJECT (score <= 4): 2-panel split-screen collages, horizontal divider bars, creepy random masked or horned figures, "
-            "deformed faces, broken text, or off-topic visuals.\n"
-            'Return STRICT JSON: {"score": 1-10, "fix_hint": "concise 10-18 word visual correction if score < 7 else empty"}.'
+            "1) Does it clearly depict the intended character, weapon/action, creature, or setting with rich cinematic detail?\n"
+            "2) REJECT (score <= 5): empty streets or bare portals missing the described character/action; plain empty black void backgrounds; "
+            "generic medieval fantasy tropes (wooden wizard staffs, Gothic candle castles, glowing clip-art runes) when superhero/sci-fi cinema is expected.\n"
+            "3) If it depicts a famous monster (Godzilla, SpaceGodzilla, Kong, Sandworm, Dragon), does it match authentic movie anatomy?\n"
+            "4) STRICT REJECT (score <= 4): 2-panel split-screen collages, horizontal divider bars, creepy random masked/horned figures, "
+            "deformed faces, or broken text.\n"
+            'Return STRICT JSON: {"score": 1-10, "fix_hint": "concise 12-20 word specific visual correction if score < 7 else empty"}.'
         )
         parts = [
             {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
@@ -1800,7 +1879,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     ai_prompt = (beat.get("ai_scene_prompt") or beat.get("image_prompt") or expected).strip()
     out_jpg = os.path.join(work_dir, f"beat_{idx:02d}.jpg")
     last_idx = state.get("last_idx", -1)
-    is_human = _is_human_character_beat(beat, idx=idx)
+    is_human = False if (idx == last_idx and vmode == "ai_scene") else _is_human_character_beat(beat, idx=idx)
 
     cand_entities = []
     for ent_name in (entity, state.get("fallback_entity", "")):
@@ -1891,6 +1970,9 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             fx = focus_map.get("x")
             fy = focus_map.get("y", 0.34)
             if _frame_image_9x16(raw_bytes, cropped_p, focus_x=fx, focus_y=fy, min_w=1500, min_h=780):
+                if is_human and not _vision_verify_cropped_still(cropped_p, expected, narration, state):
+                    print(f"[CROP REJECT] beat={idx} rejected wrong/sliced 9:16 crop ({chosen_key})", flush=True)
+                    return None
                 if _try_claim_image(cropped_p, chosen_key, ws_preview_path=chosen_ws, max_dist=10):
                     if fx is not None:
                         print(f"[SMART CROP] beat={idx} focus=({fx:.2f},{fy:.2f}) src={chosen_ent}", flush=True)
@@ -1938,10 +2020,12 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                     except Exception:
                         continue
 
-    # 2. CINEMATIC FLUX AI (explicit AI beats OR automatic HD fallback using built-in character descriptions)
+    # 2. CINEMATIC FLUX AI (explicit AI beats OR automatic HD fallback with full scene + character detail)
     safe_ai_prompt = ai_prompt or expected
-    if is_human and expected and expected.lower() not in safe_ai_prompt.lower():
-        safe_ai_prompt = f"{expected}, {safe_ai_prompt}"
+    if expected and expected.lower() not in safe_ai_prompt.lower():
+        safe_ai_prompt = f"{expected}. {safe_ai_prompt}"
+    if narration and len(safe_ai_prompt.split()) < 30:
+        safe_ai_prompt = f"{safe_ai_prompt}. Live-action movie moment depicting: {narration}"
 
     ai_tmp = os.path.join(work_dir, f"ai_cand_{idx:02d}.jpg")
     ai_tag = _generate_ai_scene(safe_ai_prompt, ai_tmp, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
