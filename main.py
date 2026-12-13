@@ -23,7 +23,7 @@ def _normalize_tts_narration(text):
     t = re.sub(r"\bEarth[-\s]?616\b", "Earth six one six", t, flags=re.IGNORECASE)
     t = re.sub(r"(?<![:\$#\d])\b616\b", "six one six", t)
     t = re.sub(r"\bEarth[-\s]?828\b", "Earth eight two eight", t, flags=re.IGNORECASE)
-    t = re.sub(r"\bEarth[-\s]?10,?005\b", "Earth ten thousand and five", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bEarth[-\s]?10,?005\b", "Earth ten zero zero five", t, flags=re.IGNORECASE)
     t = re.sub(r"\b6:16\b", "six sixteen", t)
     t = re.sub(r"\b1:13\b", "one thirteen", t)
     return t
@@ -75,8 +75,8 @@ def run_pipeline():
         for b in beats:
             if b.get("narration"):
                 txt = str(b["narration"]).strip()
-                txt = re.sub(r"\bEarth[-\s]+six(?:\s+hundred)?(?:\s+and)?\s+sixteen\b", "Earth-616", txt, flags=re.IGNORECASE)
-                txt = re.sub(r"\bEarth[-\s]+six\s+one\s+six\b", "Earth-616", txt, flags=re.IGNORECASE)
+                txt = re.sub(r"\bEarth[-\s]+six(?:[-\s]+hundred)?(?:[-\s]+and)?[-\s]+sixteen\b", "Earth-616", txt, flags=re.IGNORECASE)
+                txt = re.sub(r"\bEarth[-\s]+six[-\s]+one[-\s]+six\b", "Earth-616", txt, flags=re.IGNORECASE)
                 txt = re.sub(r"\bPart\s+two\b", "Part 2", txt, flags=re.IGNORECASE)
                 txt = re.sub(r"\bPart\s+one\b", "Part 1", txt, flags=re.IGNORECASE)
                 txt = re.sub(r"\bVerseWatch\b", "Fans Assemble Network", txt, flags=re.IGNORECASE)
@@ -165,7 +165,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v19.8", "brand": "Fans Assemble Network (F.A.N.)",
+            "status": "success", "version": "v19.9", "brand": "Fans Assemble Network (F.A.N.)",
             "elapsed_sec": elapsed, "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "universe_slug": universe_slug,
             "marvel_stinger": bool(stinger_info.get("dur")), "music_query": music_query,
@@ -189,7 +189,7 @@ def health():
     vault = _load_gcs_vault()
     return jsonify({
         "status": "ok",
-        "version": "v19.8",
+        "version": "v19.9",
         "brand": "Fans Assemble Network (F.A.N.)",
         "giphy_api": "disabled_v18",
         "ai_flux": "char_dedup_strict_vision_v18_9",

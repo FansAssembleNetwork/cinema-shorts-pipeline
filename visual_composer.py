@@ -784,7 +784,11 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
         (("dormammu",),
          "Dormammu: colossal cosmic entity towering inside swirling violet-and-obsidian fractal space, immense face formed of shifting dark-purple cosmic energy ridges and burning incandescent violet eyes surrounded by floating geometric astral monoliths"),
         (("doctor doom", "victor von doom", "dr doom"),
-         "Doctor Doom: menacing armored figure in a battle-scarred riveted brushed-steel faceplate with shadowed eye slits, heavy rough-woven dark forest-green hooded wool cloak over gunmetal plate armor and aged brass clasps"),
+         "Doctor Doom: menacing armored sovereign in a battle-scarred riveted brushed-steel faceplate with shadowed eye slits, heavy rough-woven dark forest-green hooded wool cloak over dark gunmetal Latverian tech-plate armor with aged brass clasps, crackling emerald-green arcane energy surging around his armored gauntlet inside a dark stormy mist-shrouded iron citadel or fractured green-lit multiverse void (strictly NO orange Doctor Strange sling-ring portal, NO bright sunlit medieval castle)"),
+        (("tony stark", "iron man"),
+         "Tony Stark / Iron Man: battle-damaged dark-crimson and brushed-gold nanotech superhero armor with glowing blue-white chest arc reactor, scuffed metallic plates and drifting embers on a smoky overcast nocturnal battlefield"),
+        (("paradox", "tva", "time variance authority"),
+         "TVA Control Room: sleek 1970s retro-futuristic wood-paneled Time Variance Authority command deck with warm amber-gold CRT timeline monitors, holographic golden branching sacred timeline filaments, and atmospheric moody tungsten cinema lighting"),
         (("loki", "god of stories"),
          "Loki: lean pale man with windswept shoulder-length black hair in weathered dark-emerald woven linen and leather robes with aged gold clasps, gripping luminous emerald-gold braided timeline light strands in cosmic shadow"),
     )
@@ -792,7 +796,7 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
     extra_env_bible = (
         (("dark dimension",),
          "Environment: surreal Marvel Dark Dimension packed with floating iridescent violet, magenta, and obsidian fractal crystal monoliths, impossible inverted gravity shards, glowing cosmic dust nebulae and refracted violet light shafts (NO medieval stone castle, NO wax candles, NO clip-art runes)"),
-        (("incursion", "timeline collision", "multiverse collapse", "fractured reality", "cosmic rift", "violet portal", "purple portal"),
+        (("incursion", "timeline collision", "multiverse collapse", "fractured reality", "cosmic rift", "violet portal", "purple portal", "secret wars"),
          "Environment: catastrophic sky-splitting multiversal incursion where fractured city skylines bleed upside-down into each other through torn blazing crimson-and-violet dimensional shockwaves, floating concrete debris, glowing atmospheric haze and volumetric light rays"),
     )
 
@@ -868,7 +872,7 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
         "One unified uninterrupted borderless vertical 9:16 photograph filling top edge to bottom edge, "
         "authentic 35mm film grain, strictly NO text, NO letters, NO runes, NO split-screen collage."
     )
-    return " ".join(parts)[:2100]
+    return " ".join(parts)[:2150]
 
 
 
@@ -1041,7 +1045,7 @@ _UNRELEASED_TMDB_RE = re.compile(
 _FRANCHISE_RELEASED_PARENTS = [
     (("jumanji",), ["Jumanji: Welcome to the Jungle", "Jumanji: The Next Level"]),
     (("godzilla", "kong", "supernova", "monsterverse"), ["Godzilla x Kong: The New Empire", "Godzilla vs. Kong"]),
-    (("doomsday", "secret wars", "doctor doom"), ["Avengers: Endgame", "Doctor Strange in the Multiverse of Madness", "Deadpool & Wolverine"]),
+    (("doomsday", "secret wars", "doctor doom"), ["Deadpool & Wolverine", "Doctor Strange in the Multiverse of Madness", "Loki", "Avengers: Infinity War"]),
     (("brand new day", "spider-man", "spiderman", "venom"), ["Spider-Man: No Way Home", "Venom: The Last Dance"]),
     (("dune", "arrakis", "atreides"), ["Dune: Part Two", "Dune"]),
     (("harry potter", "hogwarts", "wizarding"), ["Harry Potter and the Deathly Hallows: Part 2", "Harry Potter and the Goblet of Fire"]),
@@ -1241,7 +1245,7 @@ def _pick_clean_yt_candidate(lines):
 
 
 def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=7, focus_out=None):
-    """Score full widescreen stills for exact named-character accuracy and return exact (focus_x, focus_y) on THAT character."""
+    """Score widescreen stills strictly for candid live-action movie frames (rejecting promo posters/logos) and return exact named-character (focus_x, focus_y)."""
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state["vision_blocked"]:
         return None
@@ -1254,17 +1258,17 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
     prompt_text = (
         f"Narration: '{narration}'\n"
         f"Expected movie/TV scene: '{expected_subject}'\n"
-        "Pick the single best live-action photographic movie/series frame that directly matches this narration.\n"
+        "Pick the single best CANDID LIVE-ACTION MOVIE/SERIES SCREENCAP that directly matches this narration.\n"
+        "AUTOMATIC HARD REJECT (score <= 2 — NEVER PICK EVEN IF TEXTLESS OR 4K):\n"
+        "- Theatrical posters, floating-head ensemble collages, symmetrical promotional key art, or shattered-mirror poster art.\n"
+        "- Emblem/logo wallpapers (e.g. slashed Deadpool logo, Avengers 'A' symbol, metallic/bronze tribute statue posters).\n"
+        "- Comic-book drawings, painted promo illustrations, title cards, overlaid text/logos, or dark blurry frames.\n"
         "STRICT NAMED-CHARACTER & VERTICAL CROP RULE (score <= 3 and REJECT):\n"
-        "- If the narration or expected scene names a specific character (e.g. Doctor Strange / Stephen Strange, Clea, Loki, Thor, Spider-Man), "
-        "THAT exact character MUST be clearly visible and unobstructed in the frame.\n"
-        "- NEVER pick a frame where a DIFFERENT unmentioned character (for example, Wanda / Scarlet Witch when the line is about Doctor Strange or Clea) "
-        "is the main focus or would dominate a narrow vertical 9:16 crop.\n"
-        "- Measure focus_x (0.05=far left, 0.50=center, 0.95=far right) and focus_y (0.20=upper, 0.38=mid) pointing STRICTLY to the NAMED character's face "
-        "— NEVER to a co-star standing beside them!\n"
-        "- ALSO STRICT REJECT (score <= 3): split-character promo composites, floating-head posters, comic drawings, title cards, overlaid text/logos, "
-        "blurry crowds, or frames where the named character is tiny or half-cut at the edge.\n"
-        "Score 7-10 ONLY if a vertical 9:16 crop centered on (focus_x, focus_y) cleanly frames the exact matching character or scene.\n"
+        "- If the narration or expected scene names a specific character (e.g. Doctor Strange, Agent Paradox, Tony Stark, Logan, Loki, Clea), "
+        "THAT exact character MUST be clearly visible and unobstructed.\n"
+        "- NEVER pick a frame where a DIFFERENT unmentioned co-star (e.g. Wanda when talking about Strange) dominates the vertical crop.\n"
+        "- Measure focus_x (0.05=far left, 0.50=center, 0.95=far right) and focus_y (0.20=upper, 0.38=mid) pointing STRICTLY to the NAMED character's face.\n"
+        "Score 7-10 ONLY if it is a genuine candid in-movie camera frame (NOT a poster/collage/logo) where a 9:16 crop centered on (focus_x, focus_y) cleanly frames the subject.\n"
         'Return STRICT JSON: {"best_index": 0, "score": 1-10, "focus_x": 0.5, "focus_y": 0.34}.'
     )
     parts.append({"text": prompt_text})
@@ -1290,7 +1294,7 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
 
 
 def _vision_verify_cropped_still(cropped_path, expected_subject, narration, state):
-    """Post-crop 9:16 verification gate: rejects any vertical crop where the named character was sliced off or replaced by a co-star like Wanda."""
+    """Final 9:16 pre-publish audit: rejects promo posters, logos, bronze collages, and wrong or sliced characters."""
     if state.get("vision_blocked") or not cropped_path or not os.path.exists(cropped_path):
         return True
     from io import BytesIO
@@ -1303,15 +1307,13 @@ def _vision_verify_cropped_still(cropped_path, expected_subject, narration, stat
             im.save(buf, "JPEG", quality=82)
             b64 = base64.b64encode(buf.getvalue()).decode("ascii")
         prompt_text = (
-            "You are auditing a FINAL vertical 9:16 movie crop BEFORE publishing.\n"
+            "You are auditing a FINAL vertical 9:16 movie frame BEFORE publishing.\n"
             f"Narration: '{narration}'\n"
             f"Expected subject: '{expected_subject}'\n"
-            "Look ONLY at what is actually visible inside THIS vertical 9:16 image:\n"
-            "1) If the narration or expected subject names a specific character (e.g. Doctor Strange, Clea, Loki, Thor), "
-            "is THAT exact character clearly visible with their face intact and not sliced off the edge?\n"
-            "2) Return ok=false if an unmentioned co-star (such as Wanda / Scarlet Witch when narration is about Doctor Strange) "
-            "dominates the frame instead of the named character.\n"
-            "3) Return ok=false if the main face is cut in half at the left/right edge, heavily blurred, or unrecognizable.\n"
+            "Look ONLY at what is actually visible inside THIS vertical 9:16 image and return ok=false if ANY of these apply:\n"
+            "1) It is a promotional poster, floating-head collage, metallic/bronze tribute poster, shattered-glass poster composite, or logo/emblem wallpaper (e.g. slashed Deadpool emblem) instead of a real candid movie scene.\n"
+            "2) The narration/subject names a specific character (e.g. Doctor Strange, Agent Paradox, Tony Stark, Logan, Loki, Clea), and THAT character is missing, sliced in half at the edge, or replaced by an unmentioned co-star (e.g. Wanda instead of Strange).\n"
+            "3) The frame is heavily blurred, has visible poster text/watermarks, or is unrecognizable.\n"
             'Return STRICT JSON: {"ok": true, "reason": "5-10 word check"}.'
         )
         parts = [
@@ -1323,7 +1325,7 @@ def _vision_verify_cropped_still(cropped_path, expected_subject, narration, stat
             return True
         ok = bool(data.get("ok", True))
         if not ok:
-            reason = str(data.get("reason") or "wrong or sliced character")[:90]
+            reason = str(data.get("reason") or "poster/logo or sliced character")[:90]
             print(f"[CROP VERIFY FAIL] subject='{expected_subject[:38]}' reason='{reason}'", flush=True)
         return ok
     except Exception:
@@ -1970,10 +1972,10 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             fx = focus_map.get("x")
             fy = focus_map.get("y", 0.34)
             if _frame_image_9x16(raw_bytes, cropped_p, focus_x=fx, focus_y=fy, min_w=1500, min_h=780):
-                if is_human and not _vision_verify_cropped_still(cropped_p, expected, narration, state):
-                    print(f"[CROP REJECT] beat={idx} rejected wrong/sliced 9:16 crop ({chosen_key})", flush=True)
+                if not _vision_verify_cropped_still(cropped_p, expected, narration, state):
+                    print(f"[CROP REJECT] beat={idx} rejected poster/logo/wrong 9:16 crop ({chosen_key})", flush=True)
                     return None
-                if _try_claim_image(cropped_p, chosen_key, ws_preview_path=chosen_ws, max_dist=10):
+                if _try_claim_image(cropped_p, chosen_key, ws_preview_path=chosen_ws, max_dist=15):
                     if fx is not None:
                         print(f"[SMART CROP] beat={idx} focus=({fx:.2f},{fy:.2f}) src={chosen_ent}", flush=True)
                     return idx, out_jpg, False, f"real_tmdb_still:{chosen_ent}", chosen_key

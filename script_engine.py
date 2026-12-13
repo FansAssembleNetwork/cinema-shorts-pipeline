@@ -163,7 +163,8 @@ def _sanitize_script_text(script):
             txt = _SPOKEN_LABEL_RE.sub("", txt)
             txt = re.sub(r"\?{2,}", "?", txt)
             txt = re.sub(r"!{2,}", "!", txt)
-            txt = re.sub(r"\bEarth[-\s]+six(?:\s+hundred)?(?:\s+and)?\s+sixteen\b", "Earth-616", txt, flags=re.IGNORECASE)
+            txt = re.sub(r"\bEarth[-\s]+six(?:[-\s]+hundred)?(?:[-\s]+and)?[-\s]+sixteen\b", "Earth-616", txt, flags=re.IGNORECASE)
+            txt = re.sub(r"\bEarth[-\s]+six[-\s]+one[-\s]+six\b", "Earth-616", txt, flags=re.IGNORECASE)
             txt = re.sub(r"\s+", " ", txt).strip()
             if txt and txt[0].islower():
                 txt = txt[0].upper() + txt[1:]
@@ -412,7 +413,8 @@ NARRATION & VISUAL RULES (STRICT):
 1. EXACTLY 11 OR 12 BEATS (Total **122 to 142 words** = 53 to 59 seconds at a relaxed, normal speaking pace!).
    - Every beat MUST be **10 to 13 natural, grammatically complete spoken English words** (NEVER drop "a", "an", "the", or "his/her", and NEVER sound rushed or robotic).
    - NEVER write spoken bullet labels like "Speculation:", "Theory:", "Fact:", or "Twist:" — transition naturally in conversation ("Wait—what if...", "Here is the wild twist...").
-   - BANNED phrases: "this speculation suggests", "theories suggest", "remarkably", "beyond any repair", "hangs in the balance", "remains a mystery", "battle rages on".
+   - BANNED phrases: "this speculation suggests", "theories suggest", "remarkably", "beyond any repair", "hangs in the balance", "remains a mystery", "battle rages on", "recent re-releases", "closed the gauntlet".
+   - AUTHENTIC FAN LORE & DIGITS: Always write universe numbers in digits ("Earth-616", "Earth-10005", NEVER spelled out as "Earth-six-sixteen"). Use true in-universe phrasing ("snapped the Nano Gauntlet", "wielded the Infinity Stones") and cite specific scenes, never vague meta talk.
    - Beat 1 MUST hook a cold scroller in 2 seconds with a bold paradox or twist. NEVER use double punctuation like "??".
    - Use `speaker: "NARRATOR"` for most beats and `speaker: "ALT"` for **1 sharp rhetorical question beat** mid-video (Beat 5 or 6).
 2. STRICT CANON ACCURACY & NO FABRICATED RELICS:
@@ -430,7 +432,7 @@ NARRATION & VISUAL RULES (STRICT):
      * Clea: fierce platinum-blonde woman in a textured dark-violet and gunmetal paneled superhero battle suit with silver-purple armor accents and violet cape, gripping a glowing violet-white crystalline dimensional sword slicing a jagged electrified purple tear in reality.
      * Dormammu / Dark Dimension: surreal Marvel Dark Dimension packed with floating iridescent violet, magenta, and obsidian fractal crystal monoliths, inverted gravity shards, glowing cosmic dust nebulae, and Dormammu's colossal dark-violet cosmic energy face with burning violet eyes (NO Gothic stone castle, NO candles, NO clip-art runes).
      * Incursion / Multiverse Collapse: sky-splitting cosmic incursion where two alternate city skylines bleed upside-down into each other through torn blazing crimson-and-violet dimensional shockwaves and floating debris under volumetric light rays.
-     * Doctor Doom: menacing live-action villain in a battle-scarred riveted brushed-steel faceplate with shadowed eye slits, heavy rough-woven dark forest-green hooded wool cloak over gunmetal plate armor, brass cloak clasps, overcast misty stone fortress lighting.
+     * Doctor Doom: menacing live-action sovereign in a battle-scarred riveted brushed-steel faceplate with shadowed eye slits, heavy rough-woven dark forest-green hooded wool cloak over dark gunmetal tech-plate armor, brass cloak clasps, crackling emerald-green arcane energy inside a stormy misty iron citadel or dark cosmic void (NO orange Doctor Strange sling-ring portal, NO sunlit medieval castle).
      * Wanda Maximoff / Scarlet Witch: pale woman with windswept auburn waves, weathered dark crimson leather corset and tattered burgundy wool coat, forged dark-red metallic crown headpiece, subtle translucent crimson energy wisps around fingertips, moody dim interior film lighting.
      * Deadpool: scuffed matte red-and-black paneled leather tactical suit with fine black stitching, expressive white eye lenses, twin katana hilts strapped behind shoulders, realistic dusty daylight cinema lighting.
      * Wolverine / Logan: grizzled man in his late 40s with messy dark hair and thick mutton-chop beard, battle-worn matte yellow-and-navy paneled tactical suit, scratched brushed-steel claws, gritty natural cinema lighting.
