@@ -932,7 +932,7 @@ _CF_FLUX_LOCK = threading.Lock()
 
 
 def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
-    """Generate high-detail single-frame 9:16 image via serialized FLUX.2 [klein] 4B -> FLUX.1 [schnell] steps=6."""
+    """Generate single-frame 9:16 image via neuron-safe FLUX.2 [klein] 4B (1 shot) -> FLUX.1 [schnell] steps=4."""
     import base64
     from io import BytesIO
     from PIL import Image, ImageEnhance, ImageOps
@@ -948,7 +948,7 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
 
     full_prompt = _enhance_cinematic_ai_prompt(prompt_text, state=state)
     safe_retry_core = re.sub(
-        r"\b(blood|dead|kill|corpse|biological|flesh|weapon|sacrifice|actor|robert downey jr\.?|rdj|chris evans|tom holland|hugh jackman)\b",
+        r"\b(blood|dead|kill|corpse|biological|flesh|weapon|sacrifice|corrupt\w*|prisoner|victim\w*|trapping|shatter\w*|curse|infection|actor|robert downey jr\.?|rdj|chris evans|tom holland|hugh jackman)\b",
         "cosmic energy",
         _sanitize_flux_prompt(prompt_text),
         flags=re.IGNORECASE,
@@ -982,72 +982,72 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
         low = (resp_text or "").lower()
         return any(k in low for k in ("daily free allocation", "10,000 neurons", "4006", "neurons"))
 
+    flux2_flagged = False
     with _CF_FLUX_LOCK:
         if state and state.get("cf_quota_hit"):
             return None
 
+        # Single-attempt FLUX.2: if HTTP 400 flagged or split-collage, jump straight to low-neuron FLUX.1 (no double FLUX.2 burn)
         if not force_flux1 and not (state and state.get("flux2_unavailable")):
             url_f2 = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-2-klein-4b"
-            for attempt_i, fp in enumerate((full_prompt, safe_retry_prompt)):
-                try:
-                    r2 = requests.post(
-                        url_f2,
-                        headers=headers,
-                        files={
-                            "prompt": (None, fp),
-                            "width": (None, "768"),
-                            "height": (None, "1024"),
-                        },
-                        timeout=(6, 32),
-                    )
-                    if r2.status_code == 200 and _save_cf_resp(r2):
-                        if _is_split_collage(out_jpg):
-                            print("[AI SPLIT-COLLAGE RETRY] FLUX.2 produced 2-panel split -> regenerating clean single frame on FLUX.1", flush=True)
-                            break
-                        time.sleep(0.6)
+            try:
+                r2 = requests.post(
+                    url_f2,
+                    headers=headers,
+                    files={
+                        "prompt": (None, full_prompt),
+                        "width": (None, "768"),
+                        "height": (None, "1024"),
+                    },
+                    timeout=(6, 32),
+                )
+                if r2.status_code == 200 and _save_cf_resp(r2):
+                    if _is_split_collage(out_jpg):
+                        print("[AI SPLIT-COLLAGE RETRY] FLUX.2 produced 2-panel split -> regenerating clean single frame on FLUX.1", flush=True)
+                    else:
+                        time.sleep(0.5)
                         return "flux2_ai"
-                    if r2.status_code == 429:
-                        err_msg = (r2.text or "")[:220]
-                        print(f"[CF FLUX2 429] {err_msg}", flush=True)
-                        if _is_daily_exhausted(err_msg):
-                            if state is not None:
-                                state["cf_quota_hit"] = True
-                            return None
-                        time.sleep(2.0)
-                        break
-                    if r2.status_code in (401, 403, 404):
+                elif r2.status_code == 429:
+                    err_msg = (r2.text or "")[:220]
+                    print(f"[CF FLUX2 429] {err_msg}", flush=True)
+                    if _is_daily_exhausted(err_msg):
                         if state is not None:
-                            state["flux2_unavailable"] = True
-                        print(f"[CF FLUX2 DISABLED] HTTP {r2.status_code}: {r2.text[:140]}", flush=True)
-                        break
-                    print(f"[CF FLUX2 RETRY {attempt_i+1}] HTTP {r2.status_code}: {r2.text[:120]}", flush=True)
-                except Exception as e:
-                    print(f"[CF FLUX2 EXC] {e}", flush=True)
-                    break
+                            state["cf_quota_hit"] = True
+                        return None
+                    time.sleep(2.0)
+                elif r2.status_code in (401, 403, 404):
+                    if state is not None:
+                        state["flux2_unavailable"] = True
+                    print(f"[CF FLUX2 DISABLED] HTTP {r2.status_code}: {r2.text[:140]}", flush=True)
+                else:
+                    flux2_flagged = (r2.status_code == 400)
+                    print(f"[CF FLUX2 FALLBACK->FLUX1] HTTP {r2.status_code}: {r2.text[:120]}", flush=True)
+            except Exception as e:
+                print(f"[CF FLUX2 EXC] {e}", flush=True)
 
         url_f1 = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/run/@cf/black-forest-labs/flux-1-schnell"
-        for try_i in range(2):
+        f1_prompts = (safe_retry_prompt,) if flux2_flagged else (full_prompt, safe_retry_prompt)
+        for try_i, f1_p in enumerate(f1_prompts):
             try:
                 r1 = requests.post(
                     url_f1,
                     headers={**headers, "Content-Type": "application/json"},
-                    json={"prompt": full_prompt if try_i == 0 else safe_retry_prompt, "steps": 6},
+                    json={"prompt": f1_p, "steps": 4},
                     timeout=(6, 32),
                 )
                 if r1.status_code == 200 and _save_cf_resp(r1):
-                    time.sleep(0.6)
+                    time.sleep(0.4)
                     return "flux1_ai"
                 if r1.status_code == 429:
                     err_msg = (r1.text or "")[:220]
                     print(f"[CF FLUX1 429] {err_msg}", flush=True)
-                    if _is_daily_exhausted(err_msg) or try_i == 1:
+                    if _is_daily_exhausted(err_msg) or try_i == len(f1_prompts) - 1:
                         if state is not None:
                             state["cf_quota_hit"] = True
                         return None
                     time.sleep(2.5)
                     continue
                 print(f"[CF FLUX1 ERR] HTTP {r1.status_code}: {r1.text[:140]}", flush=True)
-                return None
             except Exception as e:
                 print(f"[CF FLUX1 EXC] {e}", flush=True)
                 return None
@@ -1280,7 +1280,7 @@ def _pick_clean_yt_candidate(lines):
 
 
 def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=7, focus_out=None):
-    """Score widescreen stills strictly for crisp candid live-action movie frames (rejecting posters, distant blurry faces, and unmentioned villains)."""
+    """Score widescreen stills strictly for crisp candid live-action movie frames (hard-rejecting posters and ANY unmentioned foreground character)."""
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state["vision_blocked"]:
         return None
@@ -1294,17 +1294,17 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
         f"Narration: '{narration}'\n"
         f"Expected movie/TV scene: '{expected_subject}'\n"
         "Pick the single best CRISP CANDID LIVE-ACTION MOVIE/SERIES SCREENCAP that directly matches this narration.\n"
-        "AUTOMATIC HARD REJECT (score <= 2 — NEVER PICK EVEN IF TEXTLESS OR 4K):\n"
+        "AUTOMATIC HARD REJECT (score <= 2 and return best_index=-1 if ALL fail):\n"
         "- Theatrical posters, floating-head ensemble collages, symmetrical promotional key art, or shattered-mirror poster art.\n"
         "- Emblem/logo wallpapers (e.g. slashed Deadpool logo, Avengers 'A' symbol, metallic/bronze tribute statue posters).\n"
         "- Comic-book drawings, painted promo illustrations, title cards, overlaid text/logos.\n"
-        "STRICT QUALITY & CHARACTER MATCH RULE (score <= 3 and REJECT):\n"
-        "- If the narration or expected scene names a specific character (e.g. Tony Stark, Doctor Strange, Loki, Logan, Clea), "
-        "THAT exact character MUST be in sharp focus as a close-up or medium shot — REJECT wide battle frames where the character is tiny, dark, or blurry in the background!\n"
-        "- NEVER pick a frame dominated by an UNMENTIONED character or villain (e.g. NEVER pick Thanos when narration is about the Time Heist/Multiverse without mentioning Thanos, and NEVER pick Wanda when talking about Strange).\n"
-        "- Measure focus_x (0.05=far left, 0.50=center, 0.95=far right) and focus_y (0.20=upper, 0.38=mid) pointing STRICTLY to the NAMED character's face.\n"
-        "Score 7-10 ONLY if it is a sharp, well-lit candid in-movie frame (NOT a poster/collage/logo) where a 9:16 crop centered on (focus_x, focus_y) cleanly frames the exact subject.\n"
-        'Return STRICT JSON: {"best_index": 0, "score": 1-10, "focus_x": 0.5, "focus_y": 0.34}.'
+        "STRICT CHARACTER MATCH RULE (score <= 2 and REJECT):\n"
+        "- NEVER pick a frame dominated by an UNMENTIONED foreground character or actor (for example: NEVER pick Yelena Belova, Red Guardian, Bucky, Taskmaster, Wanda, or Thanos unless that exact character is explicitly named in the Narration or Expected scene!).\n"
+        "- If the Narration is about an unfilmed character (e.g. Doctor Doom, SpaceGodzilla) or a generic Subscribe/CTA line and every candidate focuses on an unmentioned cast member, you MUST REJECT ALL and return best_index=-1, score=1.\n"
+        "- If a specific released character IS named (e.g. Sentry/Bob, Doctor Strange, Loki, Tony Stark, Godzilla, Kong), THAT exact character must be clearly visible and in sharp focus.\n"
+        "- Measure focus_x (0.05=far left, 0.50=center, 0.95=far right) and focus_y (0.20=upper, 0.38=mid) pointing STRICTLY to the matched subject.\n"
+        "Score 7-10 ONLY if it is a sharp, well-lit candid in-movie frame matching the narration with NO unmentioned foreground lead. Otherwise return best_index=-1 and score=1.\n"
+        'Return STRICT JSON: {"best_index": -1, "score": 1, "focus_x": 0.5, "focus_y": 0.34}.'
     )
     parts.append({"text": prompt_text})
     data = _gemini_vision_rest(parts, state)
@@ -1315,7 +1315,7 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
         sc = int(data["score"]) if data.get("score") is not None else 0
     except (TypeError, ValueError, KeyError):
         return None
-    if sc >= min_score and any(idx == bi for idx, _ in valid):
+    if bi >= 0 and sc >= min_score and any(idx == bi for idx, _ in valid):
         if isinstance(focus_out, dict):
             try:
                 fx = float(data.get("focus_x", 0.5))
@@ -1913,6 +1913,96 @@ def _make_widescreen_preview(raw_bytes, out_path, strict_hd=True):
         return False
 
 
+_UNFILMED_SOLO_AI_RE = re.compile(
+    r"\b(doctor doom|victor von doom|spacegodzilla|space godzilla|cosmic titan|nano gauntlet|time heist|multiverse glitch|adjacent realities|local timeline|endless black|black endless|void.{0,24}(doom|gauntlet|armor|corrupt|whisper|shatter|prisoner))\b",
+    flags=re.IGNORECASE,
+)
+_RELEASED_CHAR_REAL_RE = re.compile(
+    r"\b(tony stark|iron man|doctor strange|stephen strange|loki|sentry|bob reynolds|spider-man|peter parker|wolverine|logan|deadpool|thor|hulk|captain america|steve rogers|scarlet witch|wanda|yelena|bucky|red guardian|godzilla|kong|paul atreides|chani|jessica|harry potter|hermione|voldemort|batman|superman)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _plan_interleaved_ai_slots(beats, fallback_entity, state):
+    """Content-aware AI slot planner: hits 60-70% AI general (<=30% MonsterVerse), keeps Doom/unfilmed/CTA on AI, and interleaves real stills between AI beats."""
+    total_beats = max(1, len(beats))
+    last_idx = total_beats - 1
+    full_blob = " ".join(
+        [str(fallback_entity or "")]
+        + [f"{b.get('beat_tmdb_title', '')} {b.get('expected_subject', '')} {b.get('narration', '')}" for b in beats]
+    ).lower()
+    is_monsterverse = any(k in full_blob for k in ("godzilla", "kong", "monsterverse", "spacegodzilla", "supernova"))
+    ai_budget_max = max(2, int(total_beats * 0.30)) if is_monsterverse else max(5, int(round(total_beats * 0.65)))
+
+    tier1_must_ai = []   # Unfilmed solo villains/concepts + generic CTA (prevents random cast cameos like Yelena)
+    tier2_flex_ai = []   # Hybrid AI+released beats, abstract concepts, or script-tagged ai_scene
+    tier3_real_pref = [] # Released human/monster character beats (best served by real HD TMDB stills)
+
+    for i in range(1, total_beats):
+        b = beats[i]
+        vmode = (b.get("visual_mode") or "real_scene").lower()
+        nar = (b.get("narration") or "").strip()
+        exp = (b.get("expected_subject") or "").strip()
+        blob = f"{exp} {nar}"
+        has_unfilmed = bool(_UNFILMED_SOLO_AI_RE.search(blob))
+        has_released_char = bool(_RELEASED_CHAR_REAL_RE.search(blob))
+        is_cta = (i == last_idx) or bool(re.search(r"\b(hit like|subscribe|comment your|drop your)\b", nar, flags=re.IGNORECASE))
+
+        if is_monsterverse:
+            if re.search(r"\b(spacegodzilla|space godzilla|cosmic titan|supernova teaser)\b", blob, flags=re.IGNORECASE):
+                tier1_must_ai.append(i)
+            elif is_cta and not has_released_char:
+                tier2_flex_ai.append(i)
+            elif vmode == "ai_scene" and not re.search(r"\b(godzilla|kong|monarch|hollow earth)\b", blob, flags=re.IGNORECASE):
+                tier2_flex_ai.append(i)
+            else:
+                tier3_real_pref.append(i)
+        else:
+            if (has_unfilmed and not has_released_char) or (is_cta and not has_released_char):
+                tier1_must_ai.append(i)
+            elif has_unfilmed or vmode == "ai_scene" or not _is_human_character_beat(b, idx=i):
+                tier2_flex_ai.append(i)
+            else:
+                tier3_real_pref.append(i)
+
+    chosen = []
+
+    def _pick_spaced(pool):
+        rem = list(pool)
+        random.shuffle(rem)
+        # Pass 1: prefer slots that do not form 3+ AI beats in a row
+        for s in rem:
+            if len(chosen) >= ai_budget_max:
+                break
+            if s in chosen:
+                continue
+            if (s - 1 in chosen and s + 1 in chosen) or (s - 1 in chosen and s - 2 in chosen) or (s + 1 in chosen and s + 2 in chosen):
+                continue
+            chosen.append(s)
+        # Pass 2: fill remaining from this tier if still under budget
+        for s in rem:
+            if len(chosen) >= ai_budget_max:
+                break
+            if s not in chosen:
+                chosen.append(s)
+
+    _pick_spaced(tier1_must_ai)
+    _pick_spaced(tier2_flex_ai)
+    if not is_monsterverse:
+        _pick_spaced(tier3_real_pref)
+
+    state["is_monsterverse"] = is_monsterverse
+    state["ai_budget_max"] = ai_budget_max
+    state["ai_target_indices"] = set(chosen)
+    state["ai_vfix_used"] = 0
+    print(
+        f"[INTERLEAVE PLAN] total={total_beats} target_ai={ai_budget_max} ai_slots={sorted(chosen)} "
+        f"real_slots={[i for i in range(total_beats) if i not in chosen]} (monsterverse={is_monsterverse})",
+        flush=True,
+    )
+    return state["ai_target_indices"]
+
+
 def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state):
     vmode = (beat.get("visual_mode") or "real_scene").lower()
     entity = (beat.get("beat_tmdb_title") or "").strip()
@@ -1924,40 +2014,23 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     total_beats = max(1, (last_idx + 1) if last_idx >= 0 else 11)
 
     franchise_blob = f"{state.get('fallback_entity', '')} {entity} {expected} {narration}".lower()
-    is_monsterverse = any(k in franchise_blob for k in ("godzilla", "kong", "monsterverse", "spacegodzilla", "supernova"))
-    ai_budget_max = max(2, int(total_beats * 0.30)) if is_monsterverse else max(4, int(round(total_beats * 0.58)))
-
-    # Pre-assign randomized interleaved AI beat slots across the Short so real stills sit randomly in between AI beats
-    with _SESSION_DEDUP_LOCK:
-        if "ai_target_indices" not in state:
-            candidate_slots = list(range(1, total_beats))
-            random.shuffle(candidate_slots)
-            # Pick well-spaced random slots (avoid 3+ AI beats in a row when possible)
-            chosen_slots = []
-            for s in candidate_slots:
-                if len(chosen_slots) >= ai_budget_max:
-                    break
-                if (s - 1 in chosen_slots) and (s + 1 in chosen_slots):
-                    continue
-                chosen_slots.append(s)
-            for s in candidate_slots:
-                if len(chosen_slots) >= ai_budget_max:
-                    break
-                if s not in chosen_slots:
-                    chosen_slots.append(s)
-            state["ai_target_indices"] = set(chosen_slots)
-            print(f"[INTERLEAVE PLAN] total={total_beats} ai_slots={sorted(chosen_slots)} (monsterverse={is_monsterverse})", flush=True)
-        ai_target_indices = state["ai_target_indices"]
-
-    is_human = False if (idx == last_idx and vmode == "ai_scene") else _is_human_character_beat(beat, idx=idx)
-
-    # Only route unfilmed concepts to AI if this beat is in the interleaved AI slot set (so real stills alternate naturally)
-    combined_low = f"{expected} {narration}".lower()
-    wants_ai_concept = (
-        vmode == "ai_scene"
-        or any(k in combined_low for k in ("doctor doom", "victor von doom", "nano gauntlet", "time heist", "biological data", "multiverse glitch", "adjacent realities", "local timeline", "spacegodzilla"))
+    is_monsterverse = state.get(
+        "is_monsterverse",
+        any(k in franchise_blob for k in ("godzilla", "kong", "monsterverse", "spacegodzilla", "supernova")),
     )
-    prefer_ai_this_beat = (idx > 0) and (idx in ai_target_indices) and (wants_ai_concept or not is_human)
+    ai_budget_max = state.get(
+        "ai_budget_max",
+        max(2, int(total_beats * 0.30)) if is_monsterverse else max(5, int(round(total_beats * 0.65))),
+    )
+    ai_target_indices = state.get("ai_target_indices") or set()
+
+    combined_blob = f"{expected} {narration}"
+    is_cta_beat = (idx == last_idx) or bool(re.search(r"\b(hit like|subscribe|comment your|drop your)\b", narration, flags=re.IGNORECASE))
+    has_unfilmed_solo = bool(_UNFILMED_SOLO_AI_RE.search(combined_blob)) and not bool(_RELEASED_CHAR_REAL_RE.search(combined_blob))
+    is_human = False if (is_cta_beat or has_unfilmed_solo) else _is_human_character_beat(beat, idx=idx)
+
+    # Honor the content-aware interleaved plan strictly (no wasted AI slots on real characters, no Doom/CTA dumped to Yelena)
+    prefer_ai_this_beat = (idx in ai_target_indices) or (idx > 0 and has_unfilmed_solo and not is_monsterverse)
 
     cand_entities = []
     for ent_name in (entity, state.get("fallback_entity", "")):
@@ -2074,7 +2147,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                     return idx, out_jpg, False, f"real_tmdb_still:{chosen_ent}", chosen_key
         return None
 
-    # 1. REAL HD TEXTLESS MOVIE STILLS FIRST for Beat 0 + all beats NOT assigned to an interleaved AI slot
+    # 1. REAL HD TEXTLESS MOVIE STILLS FIRST for Beat 0 + non-AI beats
     if not prefer_ai_this_beat:
         if idx < last_idx and state.get("vault_clips_left", 0) > 0 and cand_entities:
             vault_mp4 = os.path.join(work_dir, f"vault_clip_{idx:02d}.mp4")
@@ -2084,30 +2157,44 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if v_path:
                 return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
-        hit = _try_real_stills(min_vis_score=7, batch_size=6, offset=0, allow_unverified=True)
+        # Only allow unverified TMDB fallback when Vision is down AND beat is NOT an unfilmed villain/CTA
+        safe_unverified = (not has_unfilmed_solo) and (not is_cta_beat)
+        hit = _try_real_stills(min_vis_score=7, batch_size=6, offset=0, allow_unverified=safe_unverified)
         if hit:
             return hit
 
-        if is_human and not state.get("vision_blocked"):
+        if not state.get("vision_blocked"):
             hit2 = _try_real_stills(min_vis_score=7, batch_size=6, offset=6, allow_unverified=False)
             if hit2:
                 return hit2
 
-    # 2. CINEMATIC FLUX AI (for interleaved AI slots, or if no real still matched)
+    # 2. CINEMATIC FLUX AI (interleaved AI slots, or when real stills rejected unmentioned characters)
     if _reserve_ai_slot():
-        safe_ai_prompt = ai_prompt or expected
-        if expected and expected.lower() not in safe_ai_prompt.lower() and len(safe_ai_prompt.split()) < 22:
-            safe_ai_prompt = f"{expected}. {safe_ai_prompt}"
+        if is_cta_beat and (not ai_prompt or len(ai_prompt.split()) < 6 or "subscribe" in ai_prompt.lower()):
+            theme_ent = state.get("fallback_entity") or entity or "epic cinematic sci-fi multiverse"
+            safe_ai_prompt = f"Epic dramatic theatrical closing shot inspired by {theme_ent}, glowing cosmic energy horizon, atmospheric fog and sparks, IMAX cinema framing"
+        else:
+            safe_ai_prompt = ai_prompt or expected
+            if expected and expected.lower() not in safe_ai_prompt.lower() and len(safe_ai_prompt.split()) < 22:
+                safe_ai_prompt = f"{expected}. {safe_ai_prompt}"
 
         ai_tmp = os.path.join(work_dir, f"ai_cand_{idx:02d}.jpg")
         ai_tag = _generate_ai_scene(safe_ai_prompt, ai_tmp, beat_idx=idx, state=state, is_explicit_ai=(vmode == "ai_scene"))
         if ai_tag and os.path.exists(ai_tmp):
-            if not state.get("vision_blocked"):
+            # Cap Vision AI retries to max 1 per Short & force low-neuron FLUX.1 on retry to protect 10k daily neurons
+            can_vfix = False
+            if not state.get("vision_blocked") and not state.get("cf_quota_hit"):
+                with _SESSION_DEDUP_LOCK:
+                    if state.get("ai_vfix_used", 0) < 1:
+                        can_vfix = True
+            if can_vfix:
                 ok_vis, fix_hint = _vision_verify_ai_image(ai_tmp, expected, narration, state)
                 if not ok_vis and not state.get("cf_quota_hit"):
+                    with _SESSION_DEDUP_LOCK:
+                        state["ai_vfix_used"] = state.get("ai_vfix_used", 0) + 1
                     retry_tmp = os.path.join(work_dir, f"ai_retry_{idx:02d}.jpg")
                     retry_prompt = f"{safe_ai_prompt}. CRITICAL ACCURACY FIX: {fix_hint or 'Single continuous full-bleed theatrical movie frame matching authentic film design.'}"
-                    retry_tag = _generate_ai_scene(retry_prompt, retry_tmp, beat_idx=idx, state=state, is_explicit_ai=True)
+                    retry_tag = _generate_ai_scene(retry_prompt, retry_tmp, beat_idx=idx, state=state, is_explicit_ai=True, force_flux1=True)
                     if retry_tag and os.path.exists(retry_tmp):
                         os.replace(retry_tmp, ai_tmp)
                         ai_tag = f"{retry_tag}_vfix"
@@ -2882,6 +2969,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
                 newly_used_media.append(key)
             return True
 
+    _plan_interleaved_ai_slots(beats, fallback_entity, state)
     resolved = [None] * len(beats)
     with ThreadPoolExecutor(max_workers=6) as ex:
         futs = [
