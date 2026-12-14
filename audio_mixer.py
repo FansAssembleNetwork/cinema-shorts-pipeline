@@ -470,7 +470,7 @@ def _build_marvel_stinger_audio(voice_name, work_dir):
 
 def build_audio_track(beats, cfg, music_theme, music_query, work_dir, universe_slug="default", is_marvel=False, stinger_out=None):
     v_main = cfg.get("VOICE_NARRATOR", "en-US-Chirp3-HD-Charon")
-    v_alt = cfg.get("VOICE_DIALOGUE_ALT", "en-US-Chirp3-HD-Puck")
+    v_alt = cfg.get("VOICE_NARRATOR", "en-US-Chirp3-HD-Charon")
     music_mode = cfg.get("MUSIC_MODE", "UNIVERSE_OST").strip().upper()
     bgm_path, sub_hit, bgm_source = auto_resolve_movie_music(
         music_query, music_theme, music_mode, work_dir, universe_slug=universe_slug

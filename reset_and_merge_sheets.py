@@ -29,7 +29,7 @@ config_rows = [
     ["CONTENT_PROMPT", "Decode hidden movie/series scenes, post-credits details, Easter eggs, and build high-curiosity fan theories & rumor trials. Prioritize Marvel (>50%, especially Avengers: Doomsday & upcoming MCU) plus top global franchises (DCU, Pixar, Spider-Verse, Harry Potter HBO, Dune, Star Wars, Stranger Things, Anime) for all-age USA & India audiences."],
     ["LANGUAGE_CODE", "en-US"],
     ["VOICE_NARRATOR", "en-US-Chirp3-HD-Charon"],
-    ["VOICE_DIALOGUE_ALT", "en-US-Chirp3-HD-Puck"],
+    ["VOICE_DIALOGUE_ALT", "en-US-Chirp3-HD-Charon"],
     ["MARVEL_WEIGHT_PCT", "60"],
     ["CLIFFHANGER_MODE", "AUTO"],
     ["STATUS", "ACTIVE"],

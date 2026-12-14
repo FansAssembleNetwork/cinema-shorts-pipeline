@@ -195,7 +195,7 @@ def update_enhanced_config(sheets_svc):
         ["CONTENT_PROMPT", ENHANCED_CONTENT_PROMPT],
         ["LANGUAGE_CODE", "en-US"],
         ["VOICE_NARRATOR", "en-US-Chirp3-HD-Charon"],
-        ["VOICE_DIALOGUE_ALT", "en-US-Chirp3-HD-Puck"],
+        ["VOICE_DIALOGUE_ALT", "en-US-Chirp3-HD-Charon"],
         ["MARVEL_WEIGHT_PCT", "50"],
         ["CLIFFHANGER_MODE", "AUTO"],
         ["MUSIC_MODE", "ROYALTY_FREE"],

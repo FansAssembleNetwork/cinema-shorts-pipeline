@@ -1070,7 +1070,7 @@ _UNRELEASED_TMDB_RE = re.compile(
 _FRANCHISE_RELEASED_PARENTS = [
     (("jumanji",), ["Jumanji: Welcome to the Jungle", "Jumanji: The Next Level"]),
     (("godzilla", "kong", "supernova", "monsterverse"), ["Godzilla x Kong: The New Empire", "Godzilla vs. Kong", "Godzilla: King of the Monsters", "Kong: Skull Island"]),
-    (("doomsday", "secret wars", "doctor doom"), ["Deadpool & Wolverine", "Doctor Strange in the Multiverse of Madness", "Loki", "Avengers: Infinity War"]),
+    (("doomsday", "secret wars", "doctor doom", "mcu", "marvel", "avenger", "tony stark", "iron man"), ["Avengers: Endgame", "Avengers: Infinity War", "Iron Man 3", "Doctor Strange in the Multiverse of Madness", "Loki", "Deadpool & Wolverine"]),
     (("brand new day", "spider-man", "spiderman", "venom"), ["Spider-Man: No Way Home", "Venom: The Last Dance"]),
     (("dune", "arrakis", "atreides"), ["Dune: Part Two", "Dune"]),
     (("harry potter", "hogwarts", "wizarding"), ["Harry Potter and the Deathly Hallows: Part 2", "Harry Potter and the Goblet of Fire"]),
@@ -1090,7 +1090,7 @@ _FRANCHISE_RELEASED_PARENTS = [
 
 
 def _resolve_released_tmdb_queries(entity_title):
-    """Map unreleased sequels to their released franchise movies automatically (future-proof for new movies)."""
+    """Map unreleased sequels to a randomized subset of released franchise movies so consecutive Shorts use fresh stills."""
     ent = (entity_title or "").strip()
     if not ent:
         return []
@@ -1100,21 +1100,22 @@ def _resolve_released_tmdb_queries(entity_title):
         queries.append(ent)
     for kws, parents in _FRANCHISE_RELEASED_PARENTS:
         if any(re.search(rf"\b{re.escape(k)}\b", low) for k in kws):
-            for p in parents:
+            shuffled_parents = list(parents)
+            random.shuffle(shuffled_parents)
+            for p in shuffled_parents:
                 if p not in queries:
                     queries.append(p)
             break
-    # Future-proof generic root fallback for any brand-new franchise sequel (e.g. "MovieName: New Subtitle")
     if not queries:
         root = re.split(r"[:\(\-–]", ent)[0].strip()
         root = re.sub(r"\b(part\s*[2345ii]+|season\s*\d+|\d+)$", "", root, flags=re.IGNORECASE).strip()
         if root and len(root) >= 3:
             queries.append(root)
-    return queries[:2]
+    return queries[:3]
 
 
 def _fetch_tmdb_assets_for_entity(entity_title):
-    """Fetch ONLY clean textless landscape movie/TV scene stills, prioritizing true 1080p film frames over 4K promo art."""
+    """Fetch clean textless landscape movie/TV scene stills, prioritizing shuffled 1080p film frames over 4K promo art."""
     if not TMDB_API_KEY or not entity_title:
         return {"stills": [], "yt_keys": []}
 
@@ -1143,26 +1144,25 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                 ir = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/images", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
                 if ir.status_code == 200:
                     all_bds = [
-                        b for b in ir.json().get("backdrops", [])[:55]
+                        b for b in ir.json().get("backdrops", [])[:60]
                         if b.get("iso_639_1") is None
                         and b.get("file_path")
                         and float(b.get("aspect_ratio") or 0) >= 1.65
                         and (b.get("width") or 0) >= 1500
                         and (b.get("height") or 0) >= 780
                     ]
-                    # Skip top-voted backdrops (usually promotional key art / banners)
                     if len(all_bds) > 18:
                         all_bds = all_bds[6:]
                     elif len(all_bds) > 10:
                         all_bds = all_bds[3:]
-                    # Put authentic 1920x1080 movie screencaps FIRST (4K backdrops on TMDB are mostly textless promo posters)
-                    all_bds.sort(
-                        key=lambda b: (
-                            0 if (1800 <= (b.get("width") or 0) <= 2100 and (b.get("height") or 0) <= 1200) else 1,
-                            -(b.get("width") or 0),
-                        )
-                    )
-                    for b in all_bds[:20]:
+
+                    hd_1080 = [b for b in all_bds if 1800 <= (b.get("width") or 0) <= 2100 and (b.get("height") or 0) <= 1200]
+                    other_hd = [b for b in all_bds if b not in hd_1080]
+                    random.shuffle(hd_1080)
+                    random.shuffle(other_hd)
+                    ordered_bds = hd_1080 + other_hd
+
+                    for b in ordered_bds[:18]:
                         u = f"https://image.tmdb.org/t/p/original{b['file_path']}"
                         if u not in seen:
                             seen.add(u)
@@ -1172,7 +1172,9 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                     for season_num in (2, 1):
                         sr = requests.get(f"https://api.themoviedb.org/3/tv/{mid}/season/{season_num}", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
                         if sr.status_code == 200:
-                            for ep in sr.json().get("episodes", [])[:12]:
+                            eps = list(sr.json().get("episodes", [])[:14])
+                            random.shuffle(eps)
+                            for ep in eps:
                                 sp = ep.get("still_path")
                                 if sp:
                                     u = f"https://image.tmdb.org/t/p/original{sp}"
@@ -1217,6 +1219,7 @@ def _fetch_tmdb_assets_for_entity(entity_title):
         except Exception as e:
             print(f"[TMDB FETCH WARN] {q_title}: {e}", flush=True)
 
+    random.shuffle(cast_stills)
     merged = []
     max_len = max(len(stills), len(cast_stills))
     for i in range(max_len):
@@ -1225,7 +1228,7 @@ def _fetch_tmdb_assets_for_entity(entity_title):
         if i < len(cast_stills):
             merged.append(cast_stills[i])
     print(f"[TMDB POOL] '{entity_title}' -> queries={search_queries} backdrops={len(stills)} cast_scenes={len(cast_stills)} yt_thumbs=0", flush=True)
-    return {"stills": merged[:44], "yt_keys": yt_keys}
+    return {"stills": merged[:48], "yt_keys": yt_keys}
 
 
 
@@ -1920,18 +1923,41 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     last_idx = state.get("last_idx", -1)
     total_beats = max(1, (last_idx + 1) if last_idx >= 0 else 11)
 
-    # Compute per-Short AI budget: <=30% for Godzilla/Kong/MonsterVerse, <=65% (60-70% max) for all other franchises
     franchise_blob = f"{state.get('fallback_entity', '')} {entity} {expected} {narration}".lower()
     is_monsterverse = any(k in franchise_blob for k in ("godzilla", "kong", "monsterverse", "spacegodzilla", "supernova"))
-    ai_budget_max = max(2, int(total_beats * 0.30)) if is_monsterverse else max(4, int(round(total_beats * 0.65)))
+    ai_budget_max = max(2, int(total_beats * 0.30)) if is_monsterverse else max(4, int(round(total_beats * 0.58)))
+
+    # Pre-assign randomized interleaved AI beat slots across the Short so real stills sit randomly in between AI beats
+    with _SESSION_DEDUP_LOCK:
+        if "ai_target_indices" not in state:
+            candidate_slots = list(range(1, total_beats))
+            random.shuffle(candidate_slots)
+            # Pick well-spaced random slots (avoid 3+ AI beats in a row when possible)
+            chosen_slots = []
+            for s in candidate_slots:
+                if len(chosen_slots) >= ai_budget_max:
+                    break
+                if (s - 1 in chosen_slots) and (s + 1 in chosen_slots):
+                    continue
+                chosen_slots.append(s)
+            for s in candidate_slots:
+                if len(chosen_slots) >= ai_budget_max:
+                    break
+                if s not in chosen_slots:
+                    chosen_slots.append(s)
+            state["ai_target_indices"] = set(chosen_slots)
+            print(f"[INTERLEAVE PLAN] total={total_beats} ai_slots={sorted(chosen_slots)} (monsterverse={is_monsterverse})", flush=True)
+        ai_target_indices = state["ai_target_indices"]
 
     is_human = False if (idx == last_idx and vmode == "ai_scene") else _is_human_character_beat(beat, idx=idx)
 
-    # Route unfilmed Doomsday / Nano Gauntlet / Time Heist beats to AI (subject to AI budget)
+    # Only route unfilmed concepts to AI if this beat is in the interleaved AI slot set (so real stills alternate naturally)
     combined_low = f"{expected} {narration}".lower()
-    if idx > 0 and any(k in combined_low for k in ("doctor doom", "victor von doom", "nano gauntlet", "time heist", "biological data", "multiverse glitch", "adjacent realities", "local timeline")):
-        is_human = False
-        vmode = "ai_scene"
+    wants_ai_concept = (
+        vmode == "ai_scene"
+        or any(k in combined_low for k in ("doctor doom", "victor von doom", "nano gauntlet", "time heist", "biological data", "multiverse glitch", "adjacent realities", "local timeline", "spacegodzilla"))
+    )
+    prefer_ai_this_beat = (idx > 0) and (idx in ai_target_indices) and (wants_ai_concept or not is_human)
 
     cand_entities = []
     for ent_name in (entity, state.get("fallback_entity", "")):
@@ -1955,7 +1981,9 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         with _SESSION_DEDUP_LOCK:
             sess_used = set(state.setdefault("session_tmdb_used", set()))
         for ent_name in cand_entities:
-            for u in (entity_cache.get(ent_name) or {}).get("stills", []):
+            ent_stills = list((entity_cache.get(ent_name) or {}).get("stills", []))
+            random.shuffle(ent_stills)
+            for u in ent_stills:
                 if u in seen_u:
                     continue
                 mkey = _still_media_key(u)
@@ -1964,9 +1992,10 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 if claim_fn(mkey, dry_run=True):
                     seen_u.add(u)
                     pool.append((ent_name, u))
+        random.shuffle(pool)
         return pool
 
-    def _try_claim_image(chosen_cp, chosen_key, ws_preview_path=None, max_dist=12):
+    def _try_claim_image(chosen_cp, chosen_key, ws_preview_path=None, max_dist=14):
         with _SESSION_DEDUP_LOCK:
             sess_used = state.setdefault("session_tmdb_used", set())
             if chosen_key and chosen_key in sess_used:
@@ -2007,7 +2036,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                         ws_h = _compute_dhash(ws_p)
                         with _SESSION_DEDUP_LOCK:
                             is_ws_dup = ws_h is not None and any(
-                                (ws_h ^ ph).bit_count() <= 12 for ph in state.setdefault("session_ws_dhashes", [])
+                                (ws_h ^ ph).bit_count() <= 14 for ph in state.setdefault("session_ws_dhashes", [])
                             )
                         if is_ws_dup:
                             continue
@@ -2027,8 +2056,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 focus_out=focus_map,
             )
         elif allow_unverified:
-            # Pool is pre-filtered to textless 1080p film stills (skipping top-voted posters)
-            best_i = 0
+            best_i = random.randrange(len(cand_items))
 
         if best_i is not None:
             chosen_ent, chosen_key, chosen_ws, raw_bytes = cand_items[best_i]
@@ -2046,8 +2074,8 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                     return idx, out_jpg, False, f"real_tmdb_still:{chosen_ent}", chosen_key
         return None
 
-    # 1. REAL HD TEXTLESS MOVIE STILLS FIRST for Beat 0, human leads, real_scene beats, and MonsterVerse real beats
-    if is_human or vmode == "real_scene":
+    # 1. REAL HD TEXTLESS MOVIE STILLS FIRST for Beat 0 + all beats NOT assigned to an interleaved AI slot
+    if not prefer_ai_this_beat:
         if idx < last_idx and state.get("vault_clips_left", 0) > 0 and cand_entities:
             vault_mp4 = os.path.join(work_dir, f"vault_clip_{idx:02d}.mp4")
             v_path, v_key, v_blob = _extract_gcs_vault_clip(
@@ -2056,7 +2084,6 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if v_path:
                 return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
-        # Allow clean textless 1080p TMDB stills when Vision is rate-limited so Shorts never collapse to 100% AI
         hit = _try_real_stills(min_vis_score=7, batch_size=6, offset=0, allow_unverified=True)
         if hit:
             return hit
@@ -2066,7 +2093,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if hit2:
                 return hit2
 
-    # 2. CINEMATIC FLUX AI — strictly capped by per-Short AI budget (<=30% MonsterVerse, <=65% general)
+    # 2. CINEMATIC FLUX AI (for interleaved AI slots, or if no real still matched)
     if _reserve_ai_slot():
         safe_ai_prompt = ai_prompt or expected
         if expected and expected.lower() not in safe_ai_prompt.lower() and len(safe_ai_prompt.split()) < 22:
@@ -2090,30 +2117,25 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 if h_ai is not None:
                     state.setdefault("session_img_dhashes", []).append(h_ai)
                 os.replace(ai_tmp, out_jpg)
-            tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_nonhuman_fallback"
+            tag = ai_tag if vmode == "ai_scene" else f"{ai_tag}_interleaved"
             return idx, out_jpg, False, tag, None
         _release_ai_slot()
-    else:
-        print(f"[AI CAP REACHED] beat={idx} cap={ai_budget_max}/{total_beats} (monsterverse={is_monsterverse}) -> using real HD TMDB still", flush=True)
 
-    # 3. Real HD unique textless TMDB still (when AI budget is full or FLUX failed)
-    for ent_name in cand_entities:
-        for u_i, u in enumerate((entity_cache.get(ent_name) or {}).get("stills", [])):
-            ukey = _still_media_key(u)
-            with _SESSION_DEDUP_LOCK:
-                if ukey in state.setdefault("session_tmdb_used", set()):
-                    continue
-            try:
-                r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
-                if r.status_code != 200 or len(r.content) <= 15000:
-                    continue
-                ws_p = os.path.join(work_dir, f"last_ws_{idx:02d}_{u_i}.jpg")
-                tmp_cp = os.path.join(work_dir, f"last_cand_{idx:02d}_{u_i}.jpg")
-                if _make_widescreen_preview(r.content, ws_p) and _frame_image_9x16(r.content, tmp_cp):
-                    if _try_claim_image(tmp_cp, ukey, ws_preview_path=ws_p, max_dist=15):
-                        return idx, out_jpg, False, f"real_tmdb_unique:{ent_name}", ukey
-            except Exception:
+    # 3. Randomized unique real HD TMDB still fallback
+    unused_pool = _gather_unused_stills()
+    for u_i, (ent_name, u) in enumerate(unused_pool):
+        ukey = _still_media_key(u)
+        try:
+            r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 6))
+            if r.status_code != 200 or len(r.content) <= 15000:
                 continue
+            ws_p = os.path.join(work_dir, f"last_ws_{idx:02d}_{u_i}.jpg")
+            tmp_cp = os.path.join(work_dir, f"last_cand_{idx:02d}_{u_i}.jpg")
+            if _make_widescreen_preview(r.content, ws_p) and _frame_image_9x16(r.content, tmp_cp):
+                if _try_claim_image(tmp_cp, ukey, ws_preview_path=ws_p, max_dist=15):
+                    return idx, out_jpg, False, f"real_tmdb_unique:{ent_name}", ukey
+        except Exception:
+            continue
 
     from PIL import Image
     Image.new("RGB", (VIDEO_W, VIDEO_H), (12, 14, 22)).save(out_jpg, "JPEG", quality=90)
