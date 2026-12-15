@@ -86,8 +86,9 @@ def _load_font(size):
 
 
 def _gemini_vision_rest(parts, state):
-    if state["vision_blocked"] or not GEMINI_API_KEY:
+    if state.get("vision_blocked") or not GEMINI_API_KEY:
         return None
+    hard_err_models = 0
     for v_model in ("gemini-3.5-flash-lite", "gemini-3.8-flash"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{v_model}:generateContent"
         try:
@@ -101,14 +102,37 @@ def _gemini_vision_rest(parts, state):
                 timeout=(4, 15),
             )
             if r.status_code == 200:
-                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                return json.loads(text)
-            if r.status_code not in (429, 500, 503, 504):
-                return None
-        except Exception:
+                cands = r.json().get("candidates") or []
+                if not cands:
+                    print(f"[VISION WARN] {v_model}: empty candidates (safety/filter)", flush=True)
+                    continue
+                raw_text = ((cands[0].get("content") or {}).get("parts") or [{}])[0].get("text", "")
+                clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE).strip()
+                try:
+                    parsed = json.loads(clean)
+                except Exception:
+                    m = re.search(r"\{[^{}]*\}", clean, flags=re.DOTALL)
+                    parsed = json.loads(m.group(0)) if m else None
+                if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
+                    parsed = parsed[0]
+                if isinstance(parsed, dict):
+                    state["vision_fail_streak"] = 0
+                    return parsed
+                print(f"[VISION WARN] {v_model}: non-dict response '{clean[:80]}'", flush=True)
+                continue
+            print(f"[VISION HTTP {r.status_code}] {v_model}: {(r.text or '')[:120]}", flush=True)
+            if r.status_code in (429, 500, 503, 504):
+                hard_err_models += 1
+        except Exception as e:
+            print(f"[VISION EXC] {v_model}: {e}", flush=True)
+            hard_err_models += 1
             continue
-    state["vision_blocked"] = True
-    print("[VISION CIRCUIT OPEN] Vision models unavailable; skipping Vision for remaining beats.", flush=True)
+    if hard_err_models >= 2:
+        streak = state.get("vision_fail_streak", 0) + 1
+        state["vision_fail_streak"] = streak
+        if streak >= 3:
+            state["vision_blocked"] = True
+            print("[VISION CIRCUIT OPEN] Vision models unavailable; skipping Vision for remaining beats.", flush=True)
     return None
 
 
@@ -1073,7 +1097,7 @@ _FRANCHISE_RELEASED_PARENTS = [
     (("doomsday", "secret wars", "doctor doom", "mcu", "marvel", "avenger", "tony stark", "iron man"), ["Avengers: Endgame", "Avengers: Infinity War", "Iron Man 3", "Doctor Strange in the Multiverse of Madness", "Loki", "Deadpool & Wolverine"]),
     (("brand new day", "spider-man", "spiderman", "venom"), ["Spider-Man: No Way Home", "Venom: The Last Dance"]),
     (("dune", "arrakis", "atreides"), ["Dune: Part Two", "Dune"]),
-    (("harry potter", "hogwarts", "wizarding"), ["Harry Potter and the Deathly Hallows: Part 2", "Harry Potter and the Goblet of Fire"]),
+    (("harry potter", "hogwarts", "wizarding"), ["Harry Potter and the Half-Blood Prince", "Harry Potter and the Deathly Hallows: Part 2", "Harry Potter and the Chamber of Secrets", "Harry Potter and the Goblet of Fire"]),
     (("batman", "gotham"), ["The Batman"]),
     (("superman", "man of tomorrow"), ["Superman", "Man of Steel"]),
     (("star wars", "starfighter"), ["Star Wars: The Rise of Skywalker", "The Mandalorian"]),
@@ -1309,10 +1333,10 @@ def _pick_clean_yt_candidate(lines):
     return best_id
 
 
-def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=6, focus_out=None):
-    """Score widescreen stills for crisp live-action movie/TV frames; accept released-hero frames even when narration also mentions an unfilmed villain like Doctor Doom."""
+def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=5, focus_out=None):
+    """Score widescreen movie/TV stills: accept crisp candid scenes matching the character OR franchise setting (score 6-9), while strictly rejecting posters and wrong foreground leads."""
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
-    if not valid or state["vision_blocked"]:
+    if not valid or state.get("vision_blocked"):
         return None
     parts = []
     for idx, p in valid:
@@ -1323,15 +1347,15 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
     prompt_text = (
         f"Narration: '{narration}'\n"
         f"Expected movie/TV scene: '{expected_subject}'\n"
-        "Pick the single best CRISP LIVE-ACTION MOVIE/SERIES SCREENCAP matching the RELEASED character or setting referenced here.\n"
-        "HARD REJECT ONLY (score <= 2, return best_index=-1 if ALL fail):\n"
-        "- Theatrical posters, floating-head ensemble collages, text/logos, comic drawings, or toy/merch photos.\n"
-        "- Frames dominated by a completely UNMENTIONED foreground character (e.g. do NOT pick Yelena Belova, Red Guardian, Bucky, or Thanos unless named in the Narration/Expected scene).\n"
-        "IMPORTANT MIXED-BEAT RULE (DO NOT OVER-REJECT):\n"
-        "- If the Narration mentions BOTH an already-released hero/setting (e.g. Sentry/Bob Reynolds, Loki, Doctor Strange, Tony Stark, Spider-Man, Godzilla, Kong, Paul Atreides) AND an unfilmed character (e.g. Doctor Doom, SpaceGodzilla), YOU SHOULD PICK the crisp candid live-action still showing that RELEASED hero or setting (score 7-9)! Do NOT reject a good Doctor Strange, Loki, or Sentry frame just because Doctor Doom is absent.\n"
-        "- Measure focus_x (0.05=far left, 0.50=center, 0.95=far right) and focus_y (0.20=upper, 0.38=mid) pointing to the main subject's face or focal point.\n"
-        "Score 6-10 for any crisp live-action screencap matching the released character/world with no poster text and no wrong foreground character.\n"
-        'Return STRICT JSON: {"best_index": -1, "score": 1, "focus_x": 0.5, "focus_y": 0.34}.'
+        "Pick the single best CRISP LIVE-ACTION MOVIE/SERIES SCREENCAP from these candidates.\n"
+        "HARD REJECT ONLY (score <= 2, return best_index=-1 ONLY if EVERY image fails):\n"
+        "- Theatrical posters, floating-head ensemble collages, text/logos, comic art, or merch.\n"
+        "- Frames where a completely UNMENTIONED character dominates a close-up (e.g. do NOT pick Yelena Belova, Red Guardian, Bucky, or Thanos unless named above).\n"
+        "SCORING GUIDE (DO NOT OVER-REJECT GOOD MOVIE FRAMES):\n"
+        "- Score 8-10: Exact named character or exact iconic moment visible in crisp live-action lighting.\n"
+        "- Score 6-7: Authentic, crisp live-action movie/TV frame from the RIGHT franchise matching the character, mood, or iconic location (e.g. Hogwarts hall/cave, Thunderbolts battle/Sentry, Loki TVA/throne, Strange magic) — even if an unfilmed villain like Doctor Doom is absent or the exact prop isn't visible!\n"
+        "- Measure focus_x (0.08=left, 0.50=center, 0.92=right) and focus_y (0.20=upper, 0.38=mid) on the main subject's face or focal center.\n"
+        'Return STRICT JSON ONLY: {"best_index": 0, "score": 7, "focus_x": 0.5, "focus_y": 0.34}.'
     )
     parts.append({"text": prompt_text})
     data = _gemini_vision_rest(parts, state)
@@ -1923,21 +1947,21 @@ def _vision_verify_ai_image(img_path, expected_subject, narration, state):
 
 
 def _make_widescreen_preview(raw_bytes, out_path, strict_hd=True):
-    """Save compact uncropped widescreen preview; when strict_hd=True, reject blurry or sub-HD stills so AI takes over."""
+    """Save compact uncropped widescreen preview; allow crisp 720p+ HD stills and moody dark cinema scenes."""
     from io import BytesIO
     from PIL import Image, ImageFilter, ImageStat
     try:
         im = Image.open(BytesIO(raw_bytes)).convert("RGB")
-        min_w, min_h = (1500, 780) if strict_hd else (640, 360)
+        min_w, min_h = (1100, 600) if strict_hd else (640, 360)
         if im.width < min_w or im.height < min_h:
             return False
         im.thumbnail((720, 720), Image.Resampling.LANCZOS)
         if strict_hd:
             edges = im.convert("L").filter(ImageFilter.FIND_EDGES)
-            if ImageStat.Stat(edges).mean[0] < 5.0:
+            if ImageStat.Stat(edges).mean[0] < 2.2:
                 return False
         im.save(out_path, "JPEG", quality=85)
-        return os.path.exists(out_path) and os.path.getsize(out_path) > 8000
+        return os.path.exists(out_path) and os.path.getsize(out_path) > 6000
     except Exception:
         return False
 
@@ -2056,107 +2080,12 @@ def _fetch_actor_tmdb_stills(beat_blob, state):
 
 
 def _fetch_fandom_wiki_stills(expected_subject, narration, franchise_blob, state):
-    """Query free public Fandom/Wikizilla MediaWiki API using clean released character/scene keywords for 1080p screencaps."""
-    f_low = (franchise_blob or "").lower()
-    domain = None
-    for kws, dom in _WIKI_DOMAIN_MAP:
-        if any(k in f_low for k in kws):
-            domain = dom
-            break
-    if not domain:
-        return []
-
-    # Build a clean 2-3 word released-character query (strip unfilmed words like Doom/conduit/timeline that return 0 hits)
-    beat_low = f"{expected_subject} {narration}".lower()
-    char_queries = (
-        (("sentry", "bob reynolds"), "Sentry Thunderbolts"),
-        (("the void", "void"), "Void Thunderbolts"),
-        (("loki", "god of stories"), "Loki Season 2"),
-        (("doctor strange", "stephen strange"), "Doctor Strange Multiverse"),
-        (("tony stark", "iron man"), "Tony Stark Endgame"),
-        (("spider-man", "peter parker"), "Spider-Man No Way Home"),
-        (("wolverine", "logan"), "Wolverine Deadpool"),
-        (("deadpool",), "Deadpool Wolverine"),
-        (("scarlet witch", "wanda"), "Scarlet Witch Multiverse"),
-        (("godzilla",), "Godzilla New Empire"),
-        (("kong",), "Kong Hollow Earth"),
-        (("paul atreides",), "Paul Atreides Dune"),
-        (("batman",), "Batman 2022"),
-        (("superman",), "Superman 2025"),
-        (("harry potter",), "Harry Potter"),
-        (("darth vader", "vader"), "Darth Vader"),
-        (("mandalorian", "grogu"), "Mandalorian"),
-        (("vecna", "eleven"), "Stranger Things"),
-    )
-    clean_q = ""
-    for kws, q_str in char_queries:
-        if any(re.search(rf"\b{re.escape(k)}\b", beat_low) for k in kws):
-            clean_q = q_str
-            break
-    if not clean_q:
-        raw_q = re.sub(r"\b(doctor doom|victor von doom|dr doom|doom|conduit|theory|secret|truth|part\s*[12])\b", "", expected_subject or "", flags=re.IGNORECASE)
-        clean_q = re.sub(r"[^a-zA-Z0-9\s\-]", " ", raw_q)
-        clean_q = " ".join(clean_q.split()[:4]).strip()
-    if len(clean_q) < 3:
-        return []
-
-    cache_key = f"{domain}:{clean_q.lower()}"
-    with _SESSION_DEDUP_LOCK:
-        wcache = state.setdefault("wiki_still_cache", {})
-        if cache_key in wcache:
-            return list(wcache[cache_key])
-
-    found = []
-    try:
-        wr = requests.get(
-            f"https://{domain}/api.php",
-            params={
-                "action": "query",
-                "format": "json",
-                "generator": "search",
-                "gsrsearch": clean_q,
-                "gsrnamespace": 6,
-                "gsrlimit": 16,
-                "prop": "imageinfo",
-                "iiprop": "url|size|mime",
-            },
-            headers=HTTP_HEADERS,
-            timeout=(3, 5),
-        )
-        if wr.status_code == 200:
-            pages = (wr.json().get("query") or {}).get("pages") or {}
-            for p in pages.values():
-                title = (p.get("title") or "")
-                if _WIKI_BAD_FILE_RE.search(title):
-                    continue
-                infos = p.get("imageinfo") or []
-                if not infos:
-                    continue
-                ii = infos[0]
-                mime = (ii.get("mime") or "").lower()
-                w, h = int(ii.get("width") or 0), int(ii.get("height") or 0)
-                u = (ii.get("url") or "").strip()
-                if not u or mime not in ("image/jpeg", "image/png", "image/webp"):
-                    continue
-                if w < 960 or h < 500:
-                    continue
-                ar = w / float(max(1, h))
-                if ar < 1.45 or ar > 2.55:
-                    continue
-                found.append((f"wiki:{domain.split('.')[0]}", u))
-    except Exception as e:
-        print(f"[WIKI STILL WARN] {domain} '{clean_q}': {e}", flush=True)
-
-    random.shuffle(found)
-    with _SESSION_DEDUP_LOCK:
-        state.setdefault("wiki_still_cache", {})[cache_key] = list(found[:12])
-    if found:
-        print(f"[WIKI STILLS] {domain} '{clean_q}' -> {len(found[:12])} scene frames", flush=True)
-    return found[:12]
+    """Disabled: static.wikia.nocookie.net blocks GCP datacenter IPs with HTTP 403."""
+    return []
 
 
 def _plan_interleaved_ai_slots(beats, fallback_entity, state):
-    """50/50 interleaved planner: Beat 0 ALWAYS real recognizable character, ~50% real / 50% AI general (~67% real MonsterVerse), non-adjacent."""
+    """Strictly non-adjacent interleaved planner: Beat 0 ALWAYS real, real stills spaced randomly between AI beats (never stacked back-to-back)."""
     total_beats = max(1, len(beats))
     last_idx = total_beats - 1
     full_blob = " ".join(
@@ -2165,15 +2094,12 @@ def _plan_interleaved_ai_slots(beats, fallback_entity, state):
     ).lower()
     is_monsterverse = any(k in full_blob for k in ("godzilla", "kong", "monsterverse", "spacegodzilla", "supernova"))
 
-    real_target_count = max(3, int(round(total_beats * (0.67 if is_monsterverse else 0.50))))
-    real_target_count = min(real_target_count, max(1, total_beats - 2))
+    # Max strictly non-adjacent slots in [0 .. last_idx-1] is ceil((total_beats - 1) / 2)
+    max_non_adj = max(1, (total_beats) // 2)
+    real_target_count = min(max_non_adj, max(3, int(round(total_beats * (0.55 if is_monsterverse else 0.45)))))
 
-    # Beat 0 is ALWAYS reserved for a crisp real movie still to stop scrolling in the first 2 seconds
     chosen_real = [0]
-
-    tier1_real = []
-    tier2_real = []
-    tier3_real = []
+    tier1_real, tier2_real, tier3_real = [], [], []
 
     for i in range(1, last_idx):
         b = beats[i]
@@ -2191,27 +2117,34 @@ def _plan_interleaved_ai_slots(beats, fallback_entity, state):
             tier1_real.append(i)
         elif has_released or (vmode != "ai_scene" and not has_unfilmed):
             tier2_real.append(i)
-        elif is_monsterverse:
+        else:
             tier3_real.append(i)
 
-    def _pick_spaced(pool, allow_adjacent=False):
+    def _pick_non_adjacent(pool):
         rem = list(pool)
         random.shuffle(rem)
         for s in rem:
             if len(chosen_real) >= real_target_count:
                 break
-            if s in chosen_real:
+            if s in chosen_real or s <= 0 or s >= last_idx:
                 continue
-            if not allow_adjacent and ((s - 1 in chosen_real) or (s + 1 in chosen_real)):
+            if (s - 1 in chosen_real) or (s + 1 in chosen_real):
                 continue
             chosen_real.append(s)
 
-    _pick_spaced(tier1_real, allow_adjacent=False)
-    _pick_spaced(tier2_real, allow_adjacent=False)
-    _pick_spaced(tier1_real, allow_adjacent=True)
-    _pick_spaced(tier2_real, allow_adjacent=True)
+    _pick_non_adjacent(tier1_real)
+    _pick_non_adjacent(tier2_real)
     if is_monsterverse:
-        _pick_spaced(tier3_real, allow_adjacent=True)
+        _pick_non_adjacent(tier3_real)
+
+    # Deterministic spaced fill if random order blocked a valid non-adjacent slot (e.g. picked 3 blocking 2&4)
+    if len(chosen_real) < real_target_count:
+        eligible = set(tier1_real) | set(tier2_real) | (set(tier3_real) if is_monsterverse else set())
+        for s in range(2, last_idx):
+            if len(chosen_real) >= real_target_count:
+                break
+            if s in eligible and s not in chosen_real and (s - 1 not in chosen_real) and (s + 1 not in chosen_real):
+                chosen_real.append(s)
 
     real_set = set(chosen_real)
     ai_set = {i for i in range(total_beats) if i not in real_set}
@@ -2314,7 +2247,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             os.replace(chosen_cp, out_jpg)
             return True
 
-    def _try_real_stills_verified(pool, min_vis_score=6, batch_size=6, offset=0, allow_unverified_targeted=False):
+    def _try_real_stills_verified(pool, min_vis_score=5, batch_size=6, offset=0, allow_unverified_targeted=False):
         batch = pool[offset:offset + batch_size]
         if not batch:
             return None
@@ -2384,11 +2317,11 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
         pool = _gather_targeted_stills()
-        hit = _try_real_stills_verified(pool, min_vis_score=6, batch_size=6, offset=0, allow_unverified_targeted=(idx == 0))
+        hit = _try_real_stills_verified(pool, min_vis_score=5, batch_size=6, offset=0, allow_unverified_targeted=(idx == 0))
         if hit:
             return hit
 
-        hit2 = _try_real_stills_verified(pool, min_vis_score=(5 if idx == 0 else 6), batch_size=6, offset=6, allow_unverified_targeted=(idx == 0))
+        hit2 = _try_real_stills_verified(pool, min_vis_score=5, batch_size=6, offset=6, allow_unverified_targeted=(idx == 0))
         if hit2:
             return hit2
         print(f"[REAL MISS->AI] beat={idx} no still matched narration cleanly -> generating AI scene", flush=True)
