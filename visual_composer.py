@@ -1333,7 +1333,7 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
         "- If the Narration is about an unfilmed character (e.g. Doctor Doom, SpaceGodzilla) or a generic Subscribe/CTA line and every candidate focuses on an unmentioned cast member, you MUST REJECT ALL and return best_index=-1, score=1.\n"
         "- If a specific released character IS named (e.g. Sentry/Bob, Doctor Strange, Loki, Tony Stark, Godzilla, Kong), THAT exact character must be clearly visible and in sharp focus.\n"
         "- Measure focus_x (0.05=far left, 0.50=center, 0.95=far right) and focus_y (0.20=upper, 0.38=mid) pointing STRICTLY to the matched subject.\n"
-        "Score 7-10 ONLY if it is a sharp, well-lit candid in-movie frame matching the narration with NO unmentioned foreground lead. Otherwise return best_index=-1 and score=1.\n"
+        "Score 6-10 ONLY if it is a sharp, well-lit candid in-movie frame matching the narration with NO unmentioned foreground lead. Otherwise return best_index=-1 and score=1.\n"
         'Return STRICT JSON: {"best_index": -1, "score": 1, "focus_x": 0.5, "focus_y": 0.34}.'
     )
     parts.append({"text": prompt_text})
@@ -1953,16 +1953,204 @@ _RELEASED_CHAR_REAL_RE = re.compile(
 )
 
 
+_CHARACTER_ACTOR_MAP = (
+    (("loki", "god of stories"), "Tom Hiddleston", ("Loki", "Avengers: Endgame", "Avengers: Infinity War")),
+    (("tony stark", "iron man"), "Robert Downey Jr.", ("Avengers: Endgame", "Avengers: Infinity War", "Iron Man 3")),
+    (("doctor strange", "stephen strange", "sorcerer supreme"), "Benedict Cumberbatch", ("Doctor Strange in the Multiverse of Madness", "Avengers: Infinity War", "Doctor Strange")),
+    (("sentry", "bob reynolds", "the void"), "Lewis Pullman", ("Thunderbolts*", "Thunderbolts")),
+    (("spider-man", "peter parker"), "Tom Holland", ("Spider-Man: No Way Home", "Avengers: Endgame")),
+    (("wolverine", "logan"), "Hugh Jackman", ("Deadpool & Wolverine", "Logan")),
+    (("deadpool", "wade wilson"), "Ryan Reynolds", ("Deadpool & Wolverine", "Deadpool 2")),
+    (("scarlet witch", "wanda"), "Elizabeth Olsen", ("Doctor Strange in the Multiverse of Madness", "WandaVision")),
+    (("thor",), "Chris Hemsworth", ("Avengers: Infinity War", "Avengers: Endgame", "Thor: Ragnarok")),
+    (("paul atreides",), "Timothée Chalamet", ("Dune: Part Two", "Dune")),
+    (("batman", "bruce wayne"), "Robert Pattinson", ("The Batman",)),
+    (("superman", "clark kent"), "David Corenswet", ("Superman",)),
+    (("harry potter",), "Daniel Radcliffe", ("Harry Potter and the Deathly Hallows: Part 2", "Harry Potter and the Goblet of Fire")),
+    (("rhaenyra", "targaryen"), "Emma D'Arcy", ("House of the Dragon",)),
+)
+
+_WIKI_DOMAIN_MAP = (
+    (("marvel", "mcu", "avenger", "doom", "loki", "sentry", "thunderbolts", "strange", "spider-man", "deadpool", "wolverine", "x-men", "wanda", "thor", "stark", "iron man"), "marvelcinematicuniverse.fandom.com"),
+    (("godzilla", "kong", "monsterverse", "titan", "monarch", "spacegodzilla"), "wikizilla.org"),
+    (("dune", "arrakis", "atreides", "fremen", "sandworm"), "dune.fandom.com"),
+    (("harry potter", "hogwarts", "voldemort", "dumbledore"), "harrypotter.fandom.com"),
+    (("star wars", "jedi", "sith", "vader", "mandalorian", "starfighter"), "starwars.fandom.com"),
+    (("batman", "superman", "gotham", "dcu", "metropolis"), "dc.fandom.com"),
+    (("stranger things", "hawkins", "vecna", "eleven"), "strangerthings.fandom.com"),
+    (("lord of the rings", "gollum", "sauron", "mordor"), "lotr.fandom.com"),
+    (("house of the dragon", "targaryen", "westeros", "game of thrones"), "gameofthrones.fandom.com"),
+)
+
+_WIKI_BAD_FILE_RE = re.compile(
+    r"(poster|logo|banner|icon|textless|promo|cover|comic|concept|art|figure|toy|funko|lego|merch|card|wallpaper|title|credits|cast|premiere|carpet|bts|behind|wiki|map|symbol|emblem|crest|emblem|png_logo|infobox)",
+    flags=re.IGNORECASE,
+)
+
+
+def _fetch_actor_tmdb_stills(beat_blob, state):
+    """Fetch actor-tagged TMDB backdrop stills matching the exact character named in the beat."""
+    if not TMDB_API_KEY:
+        return []
+    low = (beat_blob or "").lower()
+    matched = None
+    for kws, actor_name, titles in _CHARACTER_ACTOR_MAP:
+        if any(re.search(rf"\b{re.escape(k)}\b", low) for k in kws):
+            matched = (actor_name, titles)
+            break
+    if not matched:
+        return []
+    actor_name, allowed_titles = matched
+    allowed_low = [t.lower().rstrip("*") for t in allowed_titles]
+
+    with _SESSION_DEDUP_LOCK:
+        cache = state.setdefault("actor_still_cache", {})
+        if actor_name in cache:
+            return list(cache[actor_name])
+
+    out_urls = []
+    try:
+        pr = requests.get(
+            "https://api.themoviedb.org/3/search/person",
+            params={"api_key": TMDB_API_KEY, "query": actor_name, "include_adult": "false"},
+            timeout=(4, 5),
+        )
+        if pr.status_code == 200 and pr.json().get("results"):
+            pid = pr.json()["results"][0].get("id")
+            if pid:
+                tr = requests.get(
+                    f"https://api.themoviedb.org/3/person/{pid}/tagged_images",
+                    params={"api_key": TMDB_API_KEY},
+                    timeout=(4, 6),
+                )
+                if tr.status_code == 200:
+                    seen = set()
+                    for tg in tr.json().get("results", []):
+                        media = tg.get("media") or {}
+                        m_title = (media.get("title") or media.get("name") or "").lower()
+                        if not any(at in m_title for at in allowed_low):
+                            continue
+                        if (tg.get("image_type") or "").lower() != "backdrop":
+                            continue
+                        if tg.get("iso_639_1") is not None:
+                            continue
+                        if float(tg.get("aspect_ratio") or 0) < 1.55:
+                            continue
+                        w, h = (tg.get("width") or 0), (tg.get("height") or 0)
+                        if w < 1400 or w > 2200 or h < 720 or (tg.get("vote_count") or 0) > 4:
+                            continue
+                        fp = tg.get("file_path")
+                        if fp:
+                            u = f"https://image.tmdb.org/t/p/original{fp}"
+                            if u not in seen:
+                                seen.add(u)
+                                out_urls.append((f"actor:{actor_name}", u))
+    except Exception as e:
+        print(f"[ACTOR TMDB WARN] {actor_name}: {e}", flush=True)
+
+    random.shuffle(out_urls)
+    with _SESSION_DEDUP_LOCK:
+        state.setdefault("actor_still_cache", {})[actor_name] = list(out_urls[:12])
+    if out_urls:
+        print(f"[ACTOR STILLS] '{actor_name}' -> {len(out_urls[:12])} matched stills", flush=True)
+    return out_urls[:12]
+
+
+def _fetch_fandom_wiki_stills(expected_subject, narration, franchise_blob, state):
+    """Query free public Fandom/Wikizilla MediaWiki API for exact scene-titled 1080p live-action screencaps."""
+    f_low = (franchise_blob or "").lower()
+    domain = None
+    for kws, dom in _WIKI_DOMAIN_MAP:
+        if any(k in f_low for k in kws):
+            domain = dom
+            break
+    if not domain:
+        return []
+
+    raw_q = (expected_subject or "").strip()
+    if len(raw_q.split()) < 2:
+        raw_q = " ".join((narration or "").split()[:6])
+    clean_q = re.sub(r"[^a-zA-Z0-9\s\-]", " ", raw_q)
+    clean_q = re.sub(r"\s+", " ", clean_q).strip()[:64]
+    if len(clean_q) < 4:
+        return []
+
+    cache_key = f"{domain}:{clean_q.lower()}"
+    with _SESSION_DEDUP_LOCK:
+        wcache = state.setdefault("wiki_still_cache", {})
+        if cache_key in wcache:
+            return list(wcache[cache_key])
+
+    found = []
+    try:
+        wr = requests.get(
+            f"https://{domain}/api.php",
+            params={
+                "action": "query",
+                "format": "json",
+                "generator": "search",
+                "gsrsearch": clean_q,
+                "gsrnamespace": 6,
+                "gsrlimit": 10,
+                "prop": "imageinfo",
+                "iiprop": "url|size|mime",
+            },
+            headers=HTTP_HEADERS,
+            timeout=(3, 5),
+        )
+        if wr.status_code == 200:
+            pages = (wr.json().get("query") or {}).get("pages") or {}
+            for p in pages.values():
+                title = (p.get("title") or "")
+                if _WIKI_BAD_FILE_RE.search(title):
+                    continue
+                infos = p.get("imageinfo") or []
+                if not infos:
+                    continue
+                ii = infos[0]
+                mime = (ii.get("mime") or "").lower()
+                w, h = int(ii.get("width") or 0), int(ii.get("height") or 0)
+                u = (ii.get("url") or "").strip()
+                if not u or mime not in ("image/jpeg", "image/png", "image/webp"):
+                    continue
+                if w < 1000 or h < 540:
+                    continue
+                ar = w / float(max(1, h))
+                if ar < 1.45 or ar > 2.55:
+                    continue
+                found.append((f"wiki:{domain.split('.')[0]}", u))
+    except Exception as e:
+        print(f"[WIKI STILL WARN] {domain} '{clean_q}': {e}", flush=True)
+
+    random.shuffle(found)
+    with _SESSION_DEDUP_LOCK:
+        state.setdefault("wiki_still_cache", {})[cache_key] = list(found[:8])
+    if found:
+        print(f"[WIKI STILLS] {domain} '{clean_q}' -> {len(found[:8])} scene frames", flush=True)
+    return found[:8]
+
+
 def _plan_interleaved_ai_slots(beats, fallback_entity, state):
-    """AI-first planner (70%+ AI / <=30% real): picks up to 30% non-adjacent beats eligible for narration-matched real stills; everything else (and any unverified miss) uses AI."""
+    """50/50 interleaved planner: Beat 0 ALWAYS real recognizable character, ~50% real / 50% AI general (~67% real MonsterVerse), non-adjacent."""
     total_beats = max(1, len(beats))
     last_idx = total_beats - 1
-    real_budget_max = max(1, int(total_beats * 0.30))
+    full_blob = " ".join(
+        [str(fallback_entity or "")]
+        + [f"{b.get('beat_tmdb_title', '')} {b.get('expected_subject', '')} {b.get('narration', '')}" for b in beats]
+    ).lower()
+    is_monsterverse = any(k in full_blob for k in ("godzilla", "kong", "monsterverse", "spacegodzilla", "supernova"))
 
-    tier1_real = []  # Beats naming a released movie/TV character with no unfilmed solo concept
-    tier2_real = []  # Non-AI-tagged beats with no unfilmed concept (still must pass strict Vision score >= 8)
+    real_target_count = max(3, int(round(total_beats * (0.67 if is_monsterverse else 0.50))))
+    real_target_count = min(real_target_count, max(1, total_beats - 2))
 
-    for i in range(total_beats):
+    # Beat 0 is ALWAYS reserved for a crisp real movie still to stop scrolling in the first 2 seconds
+    chosen_real = [0]
+
+    tier1_real = []
+    tier2_real = []
+    tier3_real = []
+
+    for i in range(1, last_idx):
         b = beats[i]
         vmode = (b.get("visual_mode") or "real_scene").lower()
         nar = (b.get("narration") or "").strip()
@@ -1970,43 +2158,47 @@ def _plan_interleaved_ai_slots(beats, fallback_entity, state):
         blob = f"{exp} {nar}"
         has_unfilmed = bool(_UNFILMED_SOLO_AI_RE.search(blob))
         has_released = bool(_RELEASED_CHAR_REAL_RE.search(blob))
-        is_cta = (i == last_idx) or bool(re.search(r"\b(hit like|subscribe|comment your|drop your)\b", nar, flags=re.IGNORECASE))
+        is_cta = bool(re.search(r"\b(hit like|subscribe|comment your|drop your)\b", nar, flags=re.IGNORECASE))
 
-        if is_cta or (has_unfilmed and not has_released):
+        if is_cta:
             continue
         if has_released and not has_unfilmed:
             tier1_real.append(i)
-        elif vmode != "ai_scene" and not has_unfilmed:
+        elif has_released or (vmode != "ai_scene" and not has_unfilmed):
             tier2_real.append(i)
+        elif is_monsterverse:
+            tier3_real.append(i)
 
-    chosen_real = []
-
-    def _pick_non_adjacent(pool):
+    def _pick_spaced(pool, allow_adjacent=False):
         rem = list(pool)
         random.shuffle(rem)
         for s in rem:
-            if len(chosen_real) >= real_budget_max:
+            if len(chosen_real) >= real_target_count:
                 break
             if s in chosen_real:
                 continue
-            if (s - 1 in chosen_real) or (s + 1 in chosen_real):
+            if not allow_adjacent and ((s - 1 in chosen_real) or (s + 1 in chosen_real)):
                 continue
             chosen_real.append(s)
 
-    _pick_non_adjacent(tier1_real)
-    _pick_non_adjacent(tier2_real)
+    _pick_spaced(tier1_real, allow_adjacent=False)
+    _pick_spaced(tier2_real, allow_adjacent=False)
+    _pick_spaced(tier1_real, allow_adjacent=True)
+    _pick_spaced(tier2_real, allow_adjacent=True)
+    if is_monsterverse:
+        _pick_spaced(tier3_real, allow_adjacent=True)
 
     real_set = set(chosen_real)
     ai_set = {i for i in range(total_beats) if i not in real_set}
 
-    state["real_budget_max"] = real_budget_max
+    state["is_monsterverse"] = is_monsterverse
+    state["real_budget_max"] = len(real_set)
     state["real_target_indices"] = real_set
     state["ai_target_indices"] = ai_set
-    state["ai_budget_max"] = total_beats  # Never cap AI: any real beat that fails strict narration match falls back to AI
+    state["ai_budget_max"] = total_beats
     state["ai_vfix_used"] = 0
     print(
-        f"[70/30 PLAN] total={total_beats} max_real={real_budget_max} "
-        f"real_candidates={sorted(real_set)} ai_default={sorted(ai_set)}",
+        f"[50/50 PLAN] total={total_beats} real_slots={sorted(real_set)} ai_slots={sorted(ai_set)} (monsterverse={is_monsterverse})",
         flush=True,
     )
     return ai_set
@@ -2023,36 +2215,53 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
 
     real_target_indices = state.get("real_target_indices") or set()
     combined_blob = f"{expected} {narration}"
+    franchise_blob = f"{state.get('fallback_entity', '')} {entity} {combined_blob}"
     is_cta_beat = (idx == last_idx) or bool(re.search(r"\b(hit like|subscribe|comment your|drop your)\b", narration, flags=re.IGNORECASE))
     has_unfilmed_solo = bool(_UNFILMED_SOLO_AI_RE.search(combined_blob)) and not bool(_RELEASED_CHAR_REAL_RE.search(combined_blob))
     is_human = False if (is_cta_beat or has_unfilmed_solo) else _is_human_character_beat(beat, idx=idx)
 
-    # Attempt real still ONLY if this beat is inside the <=30% interleaved real slots AND Vision is online to verify narration match
-    want_real_this_beat = (idx in real_target_indices) and (not is_cta_beat) and (not has_unfilmed_solo) and (not state.get("vision_blocked"))
+    # Beat 0 ALWAYS attempts real stills first; body beats follow the 50/50 interleaved plan
+    want_real_this_beat = (idx == 0) or ((idx in real_target_indices) and (not is_cta_beat) and (not has_unfilmed_solo))
 
     cand_entities = []
     for ent_name in (entity, state.get("fallback_entity", "")):
         if ent_name and ent_name not in cand_entities:
             cand_entities.append(ent_name)
 
-    def _gather_unused_stills():
-        pool, seen_u = [], set()
+    def _gather_targeted_stills():
+        """Prioritize exact scene Wiki stills + Actor-targeted TMDB stills, then general poster-free TMDB stills."""
+        targeted, general, seen_u = [], [], set()
         with _SESSION_DEDUP_LOCK:
             sess_used = set(state.setdefault("session_tmdb_used", set()))
+
+        def _add_pair(dest, src_label, u):
+            if not u or u in seen_u:
+                return
+            mkey = _still_media_key(u)
+            if mkey in sess_used:
+                return
+            if claim_fn(mkey, dry_run=True):
+                seen_u.add(u)
+                dest.append((src_label, u))
+
+        # Layer 1: Actor-targeted TMDB stills (exact actor face for named hero)
+        for src_lbl, u in _fetch_actor_tmdb_stills(combined_blob, state):
+            _add_pair(targeted, src_lbl, u)
+
+        # Layer 2: Fandom / Wikizilla scene-titled HD screencaps
+        for src_lbl, u in _fetch_fandom_wiki_stills(expected, narration, franchise_blob, state):
+            _add_pair(targeted, src_lbl, u)
+
+        # Layer 3: General poster-free TMDB 1080p movie/episode stills
         for ent_name in cand_entities:
             ent_stills = list((entity_cache.get(ent_name) or {}).get("stills", []))
             random.shuffle(ent_stills)
             for u in ent_stills:
-                if u in seen_u:
-                    continue
-                mkey = _still_media_key(u)
-                if mkey in sess_used:
-                    continue
-                if claim_fn(mkey, dry_run=True):
-                    seen_u.add(u)
-                    pool.append((ent_name, u))
-        random.shuffle(pool)
-        return pool
+                _add_pair(general, ent_name, u)
+
+        random.shuffle(targeted)
+        random.shuffle(general)
+        return targeted + general
 
     def _try_claim_image(chosen_cp, chosen_key, ws_preview_path=None, max_dist=14):
         with _SESSION_DEDUP_LOCK:
@@ -2080,19 +2289,15 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             os.replace(chosen_cp, out_jpg)
             return True
 
-    def _try_real_stills_verified(min_vis_score=8, batch_size=6, offset=0):
-        """Strict narration-matched real stills ONLY: never picks unverified stills if Vision is offline or scores below min_vis_score."""
-        if state.get("vision_blocked"):
-            return None
-        unused = _gather_unused_stills()
-        batch = unused[offset:offset + batch_size]
+    def _try_real_stills_verified(pool, min_vis_score=6, batch_size=6, offset=0, allow_unverified_targeted=False):
+        batch = pool[offset:offset + batch_size]
         if not batch:
             return None
         cand_items = []
         for c_i, (ent_name, u) in enumerate(batch):
             try:
                 r = requests.get(u, headers=HTTP_HEADERS, timeout=(4, 7))
-                if r.status_code == 200 and len(r.content) > 18000:
+                if r.status_code == 200 and len(r.content) > 16000:
                     ws_p = os.path.join(work_dir, f"tmdb_ws_{idx:02d}_{offset}_{c_i}.jpg")
                     if _make_widescreen_preview(r.content, ws_p):
                         ws_h = _compute_dhash(ws_p)
@@ -2108,13 +2313,21 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         if not cand_items:
             return None
 
+        best_i = None
         focus_map = {}
-        best_i = _vision_pick_best_image(
-            [ws_p for _, _, ws_p, _ in cand_items],
-            expected, narration, state,
-            min_score=min_vis_score,
-            focus_out=focus_map,
-        )
+        if not state.get("vision_blocked"):
+            best_i = _vision_pick_best_image(
+                [ws_p for _, _, ws_p, _ in cand_items],
+                expected, narration, state,
+                min_score=min_vis_score,
+                focus_out=focus_map,
+            )
+        elif allow_unverified_targeted:
+            # If Vision is rate-limited, ONLY allow targeted actor/wiki stills (never blind general cast stills)
+            targeted_idxs = [ci for ci, (en, _, _, _) in enumerate(cand_items) if en.startswith(("actor:", "wiki:"))]
+            if targeted_idxs:
+                best_i = targeted_idxs[0]
+
         if best_i is None:
             return None
 
@@ -2122,18 +2335,20 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         cropped_p = os.path.join(work_dir, f"tmdb_crop_{idx:02d}_{offset}_{best_i}.jpg")
         fx = focus_map.get("x")
         fy = focus_map.get("y", 0.34)
-        if _frame_image_9x16(raw_bytes, cropped_p, focus_x=fx, focus_y=fy, min_w=1500, min_h=780):
-            need_post_check = (not state.get("vision_blocked")) and is_human and (fx is None or abs(fx - 0.5) > 0.10)
+        min_w_req = 1000 if chosen_ent.startswith("wiki:") else 1400
+        min_h_req = 540 if chosen_ent.startswith("wiki:") else 720
+        if _frame_image_9x16(raw_bytes, cropped_p, focus_x=fx, focus_y=fy, min_w=min_w_req, min_h=min_h_req):
+            need_post_check = (not state.get("vision_blocked")) and is_human and (fx is None or abs(fx - 0.5) > 0.14)
             if need_post_check and not _vision_verify_cropped_still(cropped_p, expected, narration, state):
                 print(f"[CROP REJECT] beat={idx} rejected poster/logo/wrong 9:16 crop ({chosen_key})", flush=True)
                 return None
             if _try_claim_image(cropped_p, chosen_key, ws_preview_path=chosen_ws, max_dist=15):
                 if fx is not None:
                     print(f"[SMART CROP] beat={idx} focus=({fx:.2f},{fy:.2f}) src={chosen_ent}", flush=True)
-                return idx, out_jpg, False, f"real_tmdb_still:{chosen_ent}", chosen_key
+                return idx, out_jpg, False, f"real_still:{chosen_ent}", chosen_key
         return None
 
-    # 1. REAL STILLS (<=30% interleaved beats ONLY, and ONLY if strictly verified to match narration)
+    # 1. REAL STILLS FIRST for Beat 0 + interleaved 50% real beats (Vision score >= 6; Beat 0 retries at >= 5)
     if want_real_this_beat:
         if idx < last_idx and state.get("vault_clips_left", 0) > 0 and cand_entities:
             vault_mp4 = os.path.join(work_dir, f"vault_clip_{idx:02d}.mp4")
@@ -2143,16 +2358,17 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             if v_path:
                 return idx, v_path, True, f"real_gcs_clip:{v_blob}", v_key
 
-        hit = _try_real_stills_verified(min_vis_score=8, batch_size=6, offset=0)
+        pool = _gather_targeted_stills()
+        hit = _try_real_stills_verified(pool, min_vis_score=6, batch_size=6, offset=0, allow_unverified_targeted=(idx == 0))
         if hit:
             return hit
 
-        hit2 = _try_real_stills_verified(min_vis_score=8, batch_size=6, offset=6)
+        hit2 = _try_real_stills_verified(pool, min_vis_score=(5 if idx == 0 else 6), batch_size=6, offset=6, allow_unverified_targeted=(idx == 0))
         if hit2:
             return hit2
-        print(f"[REAL MISS->AI] beat={idx} no still matched narration strictly -> generating AI scene", flush=True)
+        print(f"[REAL MISS->AI] beat={idx} no still matched narration cleanly -> generating AI scene", flush=True)
 
-    # 2. PRIMARY AI GENERATION (70%+ default + 100% fallback whenever real stills don't match narration)
+    # 2. CINEMATIC FLUX AI (interleaved AI beats + clean fallback if no real still matched)
     if not state.get("cf_quota_hit"):
         if is_cta_beat and (not ai_prompt or len(ai_prompt.split()) < 6 or "subscribe" in ai_prompt.lower()):
             theme_ent = state.get("fallback_entity") or entity or "epic cinematic sci-fi multiverse"
@@ -2191,7 +2407,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
             return idx, out_jpg, False, tag, None
 
     # 3. Emergency-only fallback (ONLY if Cloudflare AI quota is exhausted)
-    unused_pool = _gather_unused_stills()
+    unused_pool = _gather_targeted_stills()
     for u_i, (ent_name, u) in enumerate(unused_pool):
         ukey = _still_media_key(u)
         try:
@@ -2200,9 +2416,9 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
                 continue
             ws_p = os.path.join(work_dir, f"last_ws_{idx:02d}_{u_i}.jpg")
             tmp_cp = os.path.join(work_dir, f"last_cand_{idx:02d}_{u_i}.jpg")
-            if _make_widescreen_preview(r.content, ws_p) and _frame_image_9x16(r.content, tmp_cp):
+            if _make_widescreen_preview(r.content, ws_p) and _frame_image_9x16(r.content, tmp_cp, min_w=1000, min_h=540):
                 if _try_claim_image(tmp_cp, ukey, ws_preview_path=ws_p, max_dist=15):
-                    return idx, out_jpg, False, f"real_tmdb_emergency:{ent_name}", ukey
+                    return idx, out_jpg, False, f"real_emergency:{ent_name}", ukey
         except Exception:
             continue
 
@@ -2394,25 +2610,37 @@ UNIVERSE_CTA_THEMES = {
 }
 
 
-def _fetch_tmdb_logo_png(titles_to_try, work_dir):
-    """Fetch official transparent English movie/series PNG logo from TMDB for Frame 0 hook."""
+def _fetch_tmdb_logo_png(titles_to_try, work_dir, story_mode=""):
+    """Fetch official transparent English movie/series PNG logo strictly matching the primary project (never falls back to Endgame on Doomsday), with optional PART 2/PART 1 badge."""
     from PIL import ImageFilter
     api_key = os.environ.get("TMDB_API_KEY", "").strip()
     if not api_key:
         return None
 
+    def _clean_logo_query(raw):
+        t = re.sub(r"#\w+", "", (raw or "")).strip()
+        t = re.sub(r"\((?:part\s*[12]|hbo[^)]*)\)", "", t, flags=re.IGNORECASE).strip()
+        t = re.sub(r"[^a-zA-Z0-9:\-&'\s\*]", "", t).strip()
+        return re.sub(r"\s+", " ", t)
+
+    # Strict: NEVER expand unreleased titles via _resolve_released_tmdb_queries (prevents Endgame logo on Avengers: Doomsday!)
     queries = []
     for raw in titles_to_try:
-        t = (raw or "").strip()
-        if not t:
+        # Skip YouTube clickbait titles containing ? or !
+        if "?" in (raw or "") or "!" in (raw or ""):
             continue
-        if t not in queries:
+        t = _clean_logo_query(raw)
+        if t and len(t) >= 3 and t not in queries:
             queries.append(t)
-        for q in _resolve_released_tmdb_queries(t):
-            if q and q not in queries:
-                queries.append(q)
 
-    for q in queries[:6]:
+    # If primary title is Avengers: Doomsday / Secret Wars, do NOT let older Avengers films override its logo
+    primary_low = (queries[0].lower() if queries else "")
+    if "doomsday" in primary_low:
+        queries = ["Avengers: Doomsday"]
+    elif "secret wars" in primary_low:
+        queries = ["Avengers: Secret Wars"]
+
+    for q in queries[:3]:
         try:
             sr = requests.get(
                 "https://api.themoviedb.org/3/search/multi",
@@ -2421,11 +2649,24 @@ def _fetch_tmdb_logo_png(titles_to_try, work_dir):
             )
             if sr.status_code != 200:
                 continue
+            q_norm = re.sub(r"[^a-z0-9]", "", q.lower())
             results = [x for x in sr.json().get("results", []) if x.get("media_type") in ("movie", "tv")]
+            results.sort(
+                key=lambda x: (
+                    1 if re.sub(r"[^a-z0-9]", "", (x.get("title") or x.get("name") or "").lower()) == q_norm else 0,
+                    float(x.get("popularity") or 0),
+                ),
+                reverse=True,
+            )
             for hit in results[:2]:
                 mid = hit.get("id")
                 mtype = hit.get("media_type")
+                hit_title = (hit.get("title") or hit.get("name") or "")
+                hit_norm = re.sub(r"[^a-z0-9]", "", hit_title.lower())
                 if not mid:
+                    continue
+                # Block obscure low-popularity mismatches (e.g. fan shorts)
+                if hit_norm != q_norm and float(hit.get("popularity") or 0) < 8.0:
                     continue
                 ir = requests.get(
                     f"https://api.themoviedb.org/3/{mtype}/{mid}/images",
@@ -2449,25 +2690,43 @@ def _fetch_tmdb_logo_png(titles_to_try, work_dir):
                 bbox = im.getbbox()
                 if bbox:
                     im = im.crop(bbox)
-                max_w, max_h = 560, 155
+                max_w, max_h = 560, 150
                 scale = min(max_w / max(1, im.width), max_h / max(1, im.height))
                 nw, nh = max(40, int(im.width * scale)), max(24, int(im.height * scale))
                 im = im.resize((nw, nh), Image.Resampling.LANCZOS)
 
+                badge_text = "PART 2" if story_mode == "PART2_RESOLUTION" else ("PART 1" if story_mode == "PART1_CLIFFHANGER" else "")
+                badge_h = 58 if badge_text else 0
                 pad = 26
-                canvas = Image.new("RGBA", (nw + pad * 2, nh + pad * 2), (0, 0, 0, 0))
+                cw = max(nw + pad * 2, 260)
+                ch = nh + pad * 2 + badge_h
+                canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+                lx = (cw - nw) // 2
+
                 alpha = im.split()[3]
                 shadow = Image.new("RGBA", im.size, (0, 0, 0, 215))
                 shadow.putalpha(alpha)
                 sh_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-                sh_layer.paste(shadow, (pad, pad + 6))
+                sh_layer.paste(shadow, (lx, pad + 6))
                 sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(radius=9))
                 canvas = Image.alpha_composite(canvas, sh_layer)
-                canvas.paste(im, (pad, pad), im)
+                canvas.paste(im, (lx, pad), im)
+
+                if badge_text:
+                    d = ImageDraw.Draw(canvas)
+                    bf = _load_font(28)
+                    tb = d.textbbox((0, 0), badge_text, font=bf)
+                    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+                    pw, ph = tw + 40, th + 18
+                    px0 = (cw - pw) // 2
+                    py0 = pad + nh + 12
+                    pill_fill = (212, 32, 46, 238) if badge_text == "PART 2" else (18, 24, 38, 225)
+                    d.rounded_rectangle([px0, py0, px0 + pw, py0 + ph], radius=18, fill=pill_fill, outline=(255, 212, 74, 245), width=3)
+                    d.text((px0 + 20, py0 + 7), badge_text, font=bf, fill=(255, 255, 255, 255))
 
                 out_png = os.path.join(work_dir, "beat0_movie_logo.png")
                 canvas.save(out_png)
-                print(f"[BEAT0 LOGO] Loaded official TMDB logo for '{q}' ({nw}x{nh})", flush=True)
+                print(f"[BEAT0 LOGO] Loaded official TMDB logo for '{hit_title}' ({nw}x{nh}, badge='{badge_text}')", flush=True)
                 return out_png
         except Exception as e:
             print(f"[BEAT0 LOGO SKIP] {q}: {e}", flush=True)
@@ -2975,7 +3234,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
         script.get("tmdb_search_title", ""),
         beats[0].get("beat_tmdb_title", "") if beats else "",
     ]
-    beat0_logo_png = _fetch_tmdb_logo_png(logo_titles, work_dir)
+    beat0_logo_png = _fetch_tmdb_logo_png(logo_titles, work_dir, story_mode=script.get("story_mode", ""))
 
     seg_paths = []
     for idx, (b, dur, (media_path, is_video, _)) in enumerate(zip(beats, beat_durs, resolved)):

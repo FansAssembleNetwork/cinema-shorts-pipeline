@@ -443,18 +443,34 @@ def _extract_keywords(text):
     return {w for w in re.findall(r"[a-z0-9]{3,}", (text or "").lower()) if w not in STOPWORDS}
 
 
+_COOLDOWN_ENTITIES = (
+    "sentry", "void", "loki", "tony", "stark", "strange", "clea", "wanda", "scarlet",
+    "wolverine", "deadpool", "spider", "venom", "thor", "hulk", "bucky", "yelena",
+    "godzilla", "kong", "spacegodzilla", "paul", "atreides", "batman", "superman",
+    "voldemort", "harry", "vader", "thrawn", "vecna",
+)
+
 def is_duplicate_topic(candidate_text, link, past_entries, past_urls):
     clean_u = (link or "").split("?")[0].lower().rstrip("/")
     if clean_u and clean_u in past_urls:
         return True
+    cand_low = (candidate_text or "").lower()
     cand_kw = _extract_keywords(candidate_text)
     if len(cand_kw) < 2:
         return False
+    cand_chars = {e for e in _COOLDOWN_ENTITIES if re.search(rf"\b{re.escape(e)}\b", cand_low)}
+    recent_window = past_entries[-14:]
     for past in past_entries:
+        p_low = (past or "").lower()
         p_kw = _extract_keywords(past)
         if len(p_kw) >= 2:
             shared = cand_kw & p_kw
-            if len(shared) >= 3 or (len(shared) / float(min(len(cand_kw), len(p_kw)))) >= 0.38:
+            if len(shared) >= 3 or (len(shared) / float(min(len(cand_kw), len(p_kw)))) >= 0.36:
+                return True
+        # 14-entry cooldown on repeating the exact same hero/villain focus (e.g. Sentry+Void back-to-back)
+        if past in recent_window and cand_chars:
+            p_chars = {e for e in _COOLDOWN_ENTITIES if re.search(rf"\b{re.escape(e)}\b", p_low)}
+            if len(cand_chars & p_chars) >= 1 and ("doom" in cand_low and "doom" in p_low):
                 return True
     return False
 
@@ -522,20 +538,29 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, fran
         if pending:
             p2_extra = f"{pending['cliffhanger_hook']} {pending['resolution_notes']}"
             matched_entry = _match_pool_entry(pending["franchise"], pending["part1_title"], p2_extra)
-            p2_tmdb = matched_entry[3] if matched_entry else ("Avengers: Endgame" if is_marvel_slot else pending["franchise"].split("(")[0].strip())
+            # CRITICAL FIX (v20.7): Use the real movie/project title for upcoming_title (never Part 1's clickbait YouTube title!)
+            if matched_entry:
+                p2_upcoming = matched_entry[1]
+                p2_tmdb = matched_entry[3]
+            elif is_marvel_slot:
+                p2_upcoming = "Avengers: Doomsday"
+                p2_tmdb = "Thunderbolts*" if ("sentry" in p2_extra.lower() or "void" in p2_extra.lower()) else "Avengers: Endgame"
+            else:
+                p2_upcoming = pending["franchise"].split("(")[0].strip()
+                p2_tmdb = p2_upcoming
             return {
                 "slot_tag": slot_tag,
                 "story_mode": "PART2_RESOLUTION",
                 "content_pillar": "SCENE_DECODE_TO_THEORY",
                 "franchise": pending["franchise"],
-                "upcoming_title": pending["part1_title"],
+                "upcoming_title": p2_upcoming,
                 "tmdb_fallback": p2_tmdb,
                 "theory_angle": pending["resolution_notes"],
                 "canon_facts": _lookup_canon_facts(pending["franchise"], pending["part1_title"], p2_extra),
                 "part1_title": pending["part1_title"],
                 "cliffhanger_hook": pending["cliffhanger_hook"],
                 "queue_row_number": pending["row_number"],
-                "music_theme": detect_music_theme(pending["franchise"], pending["part1_title"]),
+                "music_theme": detect_music_theme(pending["franchise"], p2_upcoming),
                 "live_clues": [],
                 "is_rumor": False,
             }
@@ -547,15 +572,16 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, fran
         if "dune" in low:
             return "Dune: Part Two"
         if "harry potter" in low:
-            return "Harry Potter and the Philosopher's Stone"
+            return "Harry Potter and the Deathly Hallows: Part 2"
         if "batman" in low:
             return "The Batman"
         if "godzilla" in low or "kong" in low or "monsterverse" in low:
             return "Godzilla x Kong: The New Empire"
+        if "star wars" in low or "starfighter" in low:
+            return "Star Wars: The Rise of Skywalker"
         return (title_str or "").split("(")[0].strip()
 
     if ff:
-        # Explicit franchise override (e.g. ?franchise=Godzilla)
         cal_hits = [
             c for c in calendar_items
             if ff in f"{c.get('franchise', '')} {c.get('title', '')}".lower()
@@ -581,11 +607,9 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, fran
             angle = "Hidden scene clues, canon lore details, and grounded theories"
             canon_facts = _lookup_canon_facts(fran, up_title)
     elif is_marvel_slot:
-        # Slot 616 (6:16 PM IST): 100% Marvel only
-        fresh_marvel = [m for m in MARVEL_PRIORITY_POOL if not is_duplicate_topic(m[4], "", recent_20, past_urls)]
+        fresh_marvel = [m for m in MARVEL_PRIORITY_POOL if not is_duplicate_topic(f"{m[1]} {m[4]}", "", recent_20, past_urls)]
         fran, up_title, rel_date, tmdb_fb, angle, canon_facts = random.choice(fresh_marvel or MARVEL_PRIORITY_POOL)
     else:
-        # Slot A113 (1:13 AM IST): Strictly 0% Marvel
         non_marvel_cal = [
             c for c in calendar_items
             if not is_marvel_franchise(f"{c.get('franchise', '')} {c.get('title', '')}")
