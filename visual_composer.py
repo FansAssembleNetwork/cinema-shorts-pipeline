@@ -85,55 +85,67 @@ def _load_font(size):
     return ImageFont.load_default()
 
 
+_VISION_CALL_LOCK = threading.Lock()
+
+
 def _gemini_vision_rest(parts, state):
     if state.get("vision_blocked") or not GEMINI_API_KEY:
         return None
-    hard_err_models = 0
-    for v_model in ("gemini-3.5-flash-lite", "gemini-3.8-flash"):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{v_model}:generateContent"
-        try:
-            r = requests.post(
-                url,
-                headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY},
-                json={
-                    "contents": [{"parts": parts}],
-                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
-                },
-                timeout=(4, 15),
-            )
-            if r.status_code == 200:
-                cands = r.json().get("candidates") or []
-                if not cands:
-                    print(f"[VISION WARN] {v_model}: empty candidates (safety/filter)", flush=True)
-                    continue
-                raw_text = ((cands[0].get("content") or {}).get("parts") or [{}])[0].get("text", "")
-                clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE).strip()
+    with _VISION_CALL_LOCK:
+        if state.get("vision_blocked"):
+            return None
+        hard_err_models = 0
+        for v_model in ("gemini-3.5-flash-lite", "gemini-3.8-flash"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{v_model}:generateContent"
+            for attempt in range(2):
                 try:
-                    parsed = json.loads(clean)
-                except Exception:
-                    m = re.search(r"\{[^{}]*\}", clean, flags=re.DOTALL)
-                    parsed = json.loads(m.group(0)) if m else None
-                if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
-                    parsed = parsed[0]
-                if isinstance(parsed, dict):
-                    state["vision_fail_streak"] = 0
-                    return parsed
-                print(f"[VISION WARN] {v_model}: non-dict response '{clean[:80]}'", flush=True)
-                continue
-            print(f"[VISION HTTP {r.status_code}] {v_model}: {(r.text or '')[:120]}", flush=True)
-            if r.status_code in (429, 500, 503, 504):
-                hard_err_models += 1
-        except Exception as e:
-            print(f"[VISION EXC] {v_model}: {e}", flush=True)
-            hard_err_models += 1
-            continue
-    if hard_err_models >= 2:
-        streak = state.get("vision_fail_streak", 0) + 1
-        state["vision_fail_streak"] = streak
-        if streak >= 3:
-            state["vision_blocked"] = True
-            print("[VISION CIRCUIT OPEN] Vision models unavailable; skipping Vision for remaining beats.", flush=True)
-    return None
+                    r = requests.post(
+                        url,
+                        headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY},
+                        json={
+                            "contents": [{"parts": parts}],
+                            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+                        },
+                        timeout=(4, 15),
+                    )
+                    if r.status_code == 200:
+                        cands = r.json().get("candidates") or []
+                        if not cands:
+                            print(f"[VISION WARN] {v_model}: empty candidates (safety/filter)", flush=True)
+                            break
+                        raw_text = ((cands[0].get("content") or {}).get("parts") or [{}])[0].get("text", "")
+                        clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE).strip()
+                        try:
+                            parsed = json.loads(clean)
+                        except Exception:
+                            m = re.search(r"\{[^{}]*\}", clean, flags=re.DOTALL)
+                            parsed = json.loads(m.group(0)) if m else None
+                        if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
+                            parsed = parsed[0]
+                        if isinstance(parsed, dict):
+                            state["vision_fail_streak"] = 0
+                            time.sleep(0.45)
+                            return parsed
+                        print(f"[VISION WARN] {v_model}: non-dict response '{clean[:80]}'", flush=True)
+                        break
+                    print(f"[VISION HTTP {r.status_code}] {v_model} (try {attempt+1}): {(r.text or '')[:120]}", flush=True)
+                    if r.status_code in (429, 500, 503, 504):
+                        if attempt == 0:
+                            time.sleep(1.8)
+                            continue
+                        hard_err_models += 1
+                    break
+                except Exception as e:
+                    print(f"[VISION EXC] {v_model}: {e}", flush=True)
+                    hard_err_models += 1
+                    break
+        if hard_err_models >= 2:
+            streak = state.get("vision_fail_streak", 0) + 1
+            state["vision_fail_streak"] = streak
+            if streak >= 4:
+                state["vision_blocked"] = True
+                print("[VISION CIRCUIT OPEN] Vision models unavailable; skipping Vision for remaining beats.", flush=True)
+        return None
 
 
 def _estimate_focus_x_pillow(im):
@@ -2012,26 +2024,41 @@ _WIKI_BAD_FILE_RE = re.compile(
 
 
 def _fetch_actor_tmdb_stills(beat_blob, state):
-    """Fetch actor-tagged TMDB backdrop stills matching the exact released character named in the beat."""
+    """Fetch actor-tagged TMDB backdrop stills across pages 1-2 matching the exact character named in the beat."""
     if not TMDB_API_KEY:
         return []
     low = (beat_blob or "").lower()
+    broad_actor_map = (
+        (("loki", "god of stories"), "Tom Hiddleston", ("loki", "avengers", "thor")),
+        (("tony stark", "iron man"), "Robert Downey Jr.", ("iron man", "avengers", "civil war", "spider-man")),
+        (("doctor strange", "stephen strange", "sorcerer supreme"), "Benedict Cumberbatch", ("doctor strange", "avengers", "spider-man")),
+        (("sentry", "bob reynolds", "the void"), "Lewis Pullman", ("thunderbolts",)),
+        (("spider-man", "peter parker"), "Tom Holland", ("spider-man", "avengers", "civil war")),
+        (("wolverine", "logan"), "Hugh Jackman", ("deadpool", "logan", "x-men", "wolverine")),
+        (("deadpool", "wade wilson"), "Ryan Reynolds", ("deadpool",)),
+        (("scarlet witch", "wanda"), "Elizabeth Olsen", ("doctor strange", "wandavision", "avengers")),
+        (("thor",), "Chris Hemsworth", ("thor", "avengers")),
+        (("paul atreides",), "Timothée Chalamet", ("dune",)),
+        (("batman", "bruce wayne"), "Robert Pattinson", ("the batman", "batman")),
+        (("superman", "clark kent"), "David Corenswet", ("superman",)),
+        (("harry potter",), "Daniel Radcliffe", ("harry potter",)),
+        (("rhaenyra", "targaryen"), "Emma D'Arcy", ("house of the dragon",)),
+    )
     matched = None
-    for kws, actor_name, titles in _CHARACTER_ACTOR_MAP:
+    for kws, actor_name, title_tokens in broad_actor_map:
         if any(re.search(rf"\b{re.escape(k)}\b", low) for k in kws):
-            matched = (actor_name, titles)
+            matched = (actor_name, title_tokens)
             break
     if not matched:
         return []
-    actor_name, allowed_titles = matched
-    allowed_low = [t.lower().rstrip("*") for t in allowed_titles]
+    actor_name, title_tokens = matched
 
     with _SESSION_DEDUP_LOCK:
         cache = state.setdefault("actor_still_cache", {})
         if actor_name in cache:
             return list(cache[actor_name])
 
-    out_urls = []
+    out_urls, seen = [], set()
     try:
         pr = requests.get(
             "https://api.themoviedb.org/3/search/person",
@@ -2041,17 +2068,21 @@ def _fetch_actor_tmdb_stills(beat_blob, state):
         if pr.status_code == 200 and pr.json().get("results"):
             pid = pr.json()["results"][0].get("id")
             if pid:
-                tr = requests.get(
-                    f"https://api.themoviedb.org/3/person/{pid}/tagged_images",
-                    params={"api_key": TMDB_API_KEY},
-                    timeout=(4, 6),
-                )
-                if tr.status_code == 200:
-                    seen = set()
-                    for tg in tr.json().get("results", []):
+                for pg in (1, 2):
+                    tr = requests.get(
+                        f"https://api.themoviedb.org/3/person/{pid}/tagged_images",
+                        params={"api_key": TMDB_API_KEY, "page": pg},
+                        timeout=(4, 6),
+                    )
+                    if tr.status_code != 200:
+                        break
+                    res_list = tr.json().get("results", [])
+                    if not res_list:
+                        break
+                    for tg in res_list:
                         media = tg.get("media") or {}
                         m_title = (media.get("title") or media.get("name") or "").lower()
-                        if not any(at in m_title for at in allowed_low):
+                        if not any(tok in m_title for tok in title_tokens):
                             continue
                         if (tg.get("image_type") or "").lower() != "backdrop":
                             continue
@@ -2068,6 +2099,8 @@ def _fetch_actor_tmdb_stills(beat_blob, state):
                             if u not in seen:
                                 seen.add(u)
                                 out_urls.append((f"actor:{actor_name}", u))
+                    if len(out_urls) >= 12:
+                        break
     except Exception as e:
         print(f"[ACTOR TMDB WARN] {actor_name}: {e}", flush=True)
 
