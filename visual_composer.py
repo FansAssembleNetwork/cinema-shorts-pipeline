@@ -1309,8 +1309,8 @@ def _pick_clean_yt_candidate(lines):
     return best_id
 
 
-def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=7, focus_out=None):
-    """Score widescreen stills strictly for crisp candid live-action movie frames (hard-rejecting posters and ANY unmentioned foreground character)."""
+def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=6, focus_out=None):
+    """Score widescreen stills for crisp live-action movie/TV frames; accept released-hero frames even when narration also mentions an unfilmed villain like Doctor Doom."""
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state["vision_blocked"]:
         return None
@@ -1323,28 +1323,27 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
     prompt_text = (
         f"Narration: '{narration}'\n"
         f"Expected movie/TV scene: '{expected_subject}'\n"
-        "Pick the single best CRISP CANDID LIVE-ACTION MOVIE/SERIES SCREENCAP that directly matches this narration.\n"
-        "AUTOMATIC HARD REJECT (score <= 2 and return best_index=-1 if ALL fail):\n"
-        "- Theatrical posters, floating-head ensemble collages, symmetrical promotional key art, or shattered-mirror poster art.\n"
-        "- Emblem/logo wallpapers (e.g. slashed Deadpool logo, Avengers 'A' symbol, metallic/bronze tribute statue posters).\n"
-        "- Comic-book drawings, painted promo illustrations, title cards, overlaid text/logos.\n"
-        "STRICT CHARACTER MATCH RULE (score <= 2 and REJECT):\n"
-        "- NEVER pick a frame dominated by an UNMENTIONED foreground character or actor (for example: NEVER pick Yelena Belova, Red Guardian, Bucky, Taskmaster, Wanda, or Thanos unless that exact character is explicitly named in the Narration or Expected scene!).\n"
-        "- If the Narration is about an unfilmed character (e.g. Doctor Doom, SpaceGodzilla) or a generic Subscribe/CTA line and every candidate focuses on an unmentioned cast member, you MUST REJECT ALL and return best_index=-1, score=1.\n"
-        "- If a specific released character IS named (e.g. Sentry/Bob, Doctor Strange, Loki, Tony Stark, Godzilla, Kong), THAT exact character must be clearly visible and in sharp focus.\n"
-        "- Measure focus_x (0.05=far left, 0.50=center, 0.95=far right) and focus_y (0.20=upper, 0.38=mid) pointing STRICTLY to the matched subject.\n"
-        "Score 6-10 ONLY if it is a sharp, well-lit candid in-movie frame matching the narration with NO unmentioned foreground lead. Otherwise return best_index=-1 and score=1.\n"
+        "Pick the single best CRISP LIVE-ACTION MOVIE/SERIES SCREENCAP matching the RELEASED character or setting referenced here.\n"
+        "HARD REJECT ONLY (score <= 2, return best_index=-1 if ALL fail):\n"
+        "- Theatrical posters, floating-head ensemble collages, text/logos, comic drawings, or toy/merch photos.\n"
+        "- Frames dominated by a completely UNMENTIONED foreground character (e.g. do NOT pick Yelena Belova, Red Guardian, Bucky, or Thanos unless named in the Narration/Expected scene).\n"
+        "IMPORTANT MIXED-BEAT RULE (DO NOT OVER-REJECT):\n"
+        "- If the Narration mentions BOTH an already-released hero/setting (e.g. Sentry/Bob Reynolds, Loki, Doctor Strange, Tony Stark, Spider-Man, Godzilla, Kong, Paul Atreides) AND an unfilmed character (e.g. Doctor Doom, SpaceGodzilla), YOU SHOULD PICK the crisp candid live-action still showing that RELEASED hero or setting (score 7-9)! Do NOT reject a good Doctor Strange, Loki, or Sentry frame just because Doctor Doom is absent.\n"
+        "- Measure focus_x (0.05=far left, 0.50=center, 0.95=far right) and focus_y (0.20=upper, 0.38=mid) pointing to the main subject's face or focal point.\n"
+        "Score 6-10 for any crisp live-action screencap matching the released character/world with no poster text and no wrong foreground character.\n"
         'Return STRICT JSON: {"best_index": -1, "score": 1, "focus_x": 0.5, "focus_y": 0.34}.'
     )
     parts.append({"text": prompt_text})
     data = _gemini_vision_rest(parts, state)
     if not isinstance(data, dict):
+        print(f"[VISION PICK] no-json subj='{expected_subject[:36]}'", flush=True)
         return None
     try:
         bi = int(data["best_index"]) if data.get("best_index") is not None else -1
         sc = int(data["score"]) if data.get("score") is not None else 0
     except (TypeError, ValueError, KeyError):
         return None
+    print(f"[VISION PICK] best={bi} score={sc} min={min_score} cands={len(valid)} subj='{expected_subject[:36]}'", flush=True)
     if bi >= 0 and sc >= min_score and any(idx == bi for idx, _ in valid):
         if isinstance(focus_out, dict):
             try:
@@ -1989,7 +1988,7 @@ _WIKI_BAD_FILE_RE = re.compile(
 
 
 def _fetch_actor_tmdb_stills(beat_blob, state):
-    """Fetch actor-tagged TMDB backdrop stills matching the exact character named in the beat."""
+    """Fetch actor-tagged TMDB backdrop stills matching the exact released character named in the beat."""
     if not TMDB_API_KEY:
         return []
     low = (beat_blob or "").lower()
@@ -2034,10 +2033,10 @@ def _fetch_actor_tmdb_stills(beat_blob, state):
                             continue
                         if tg.get("iso_639_1") is not None:
                             continue
-                        if float(tg.get("aspect_ratio") or 0) < 1.55:
+                        if float(tg.get("aspect_ratio") or 0) < 1.50:
                             continue
                         w, h = (tg.get("width") or 0), (tg.get("height") or 0)
-                        if w < 1400 or w > 2200 or h < 720 or (tg.get("vote_count") or 0) > 4:
+                        if w < 1000 or h < 540:
                             continue
                         fp = tg.get("file_path")
                         if fp:
@@ -2057,7 +2056,7 @@ def _fetch_actor_tmdb_stills(beat_blob, state):
 
 
 def _fetch_fandom_wiki_stills(expected_subject, narration, franchise_blob, state):
-    """Query free public Fandom/Wikizilla MediaWiki API for exact scene-titled 1080p live-action screencaps."""
+    """Query free public Fandom/Wikizilla MediaWiki API using clean released character/scene keywords for 1080p screencaps."""
     f_low = (franchise_blob or "").lower()
     domain = None
     for kws, dom in _WIKI_DOMAIN_MAP:
@@ -2067,12 +2066,38 @@ def _fetch_fandom_wiki_stills(expected_subject, narration, franchise_blob, state
     if not domain:
         return []
 
-    raw_q = (expected_subject or "").strip()
-    if len(raw_q.split()) < 2:
-        raw_q = " ".join((narration or "").split()[:6])
-    clean_q = re.sub(r"[^a-zA-Z0-9\s\-]", " ", raw_q)
-    clean_q = re.sub(r"\s+", " ", clean_q).strip()[:64]
-    if len(clean_q) < 4:
+    # Build a clean 2-3 word released-character query (strip unfilmed words like Doom/conduit/timeline that return 0 hits)
+    beat_low = f"{expected_subject} {narration}".lower()
+    char_queries = (
+        (("sentry", "bob reynolds"), "Sentry Thunderbolts"),
+        (("the void", "void"), "Void Thunderbolts"),
+        (("loki", "god of stories"), "Loki Season 2"),
+        (("doctor strange", "stephen strange"), "Doctor Strange Multiverse"),
+        (("tony stark", "iron man"), "Tony Stark Endgame"),
+        (("spider-man", "peter parker"), "Spider-Man No Way Home"),
+        (("wolverine", "logan"), "Wolverine Deadpool"),
+        (("deadpool",), "Deadpool Wolverine"),
+        (("scarlet witch", "wanda"), "Scarlet Witch Multiverse"),
+        (("godzilla",), "Godzilla New Empire"),
+        (("kong",), "Kong Hollow Earth"),
+        (("paul atreides",), "Paul Atreides Dune"),
+        (("batman",), "Batman 2022"),
+        (("superman",), "Superman 2025"),
+        (("harry potter",), "Harry Potter"),
+        (("darth vader", "vader"), "Darth Vader"),
+        (("mandalorian", "grogu"), "Mandalorian"),
+        (("vecna", "eleven"), "Stranger Things"),
+    )
+    clean_q = ""
+    for kws, q_str in char_queries:
+        if any(re.search(rf"\b{re.escape(k)}\b", beat_low) for k in kws):
+            clean_q = q_str
+            break
+    if not clean_q:
+        raw_q = re.sub(r"\b(doctor doom|victor von doom|dr doom|doom|conduit|theory|secret|truth|part\s*[12])\b", "", expected_subject or "", flags=re.IGNORECASE)
+        clean_q = re.sub(r"[^a-zA-Z0-9\s\-]", " ", raw_q)
+        clean_q = " ".join(clean_q.split()[:4]).strip()
+    if len(clean_q) < 3:
         return []
 
     cache_key = f"{domain}:{clean_q.lower()}"
@@ -2091,7 +2116,7 @@ def _fetch_fandom_wiki_stills(expected_subject, narration, franchise_blob, state
                 "generator": "search",
                 "gsrsearch": clean_q,
                 "gsrnamespace": 6,
-                "gsrlimit": 10,
+                "gsrlimit": 16,
                 "prop": "imageinfo",
                 "iiprop": "url|size|mime",
             },
@@ -2113,7 +2138,7 @@ def _fetch_fandom_wiki_stills(expected_subject, narration, franchise_blob, state
                 u = (ii.get("url") or "").strip()
                 if not u or mime not in ("image/jpeg", "image/png", "image/webp"):
                     continue
-                if w < 1000 or h < 540:
+                if w < 960 or h < 500:
                     continue
                 ar = w / float(max(1, h))
                 if ar < 1.45 or ar > 2.55:
@@ -2124,10 +2149,10 @@ def _fetch_fandom_wiki_stills(expected_subject, narration, franchise_blob, state
 
     random.shuffle(found)
     with _SESSION_DEDUP_LOCK:
-        state.setdefault("wiki_still_cache", {})[cache_key] = list(found[:8])
+        state.setdefault("wiki_still_cache", {})[cache_key] = list(found[:12])
     if found:
-        print(f"[WIKI STILLS] {domain} '{clean_q}' -> {len(found[:8])} scene frames", flush=True)
-    return found[:8]
+        print(f"[WIKI STILLS] {domain} '{clean_q}' -> {len(found[:12])} scene frames", flush=True)
+    return found[:12]
 
 
 def _plan_interleaved_ai_slots(beats, fallback_entity, state):
@@ -2335,8 +2360,8 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
         cropped_p = os.path.join(work_dir, f"tmdb_crop_{idx:02d}_{offset}_{best_i}.jpg")
         fx = focus_map.get("x")
         fy = focus_map.get("y", 0.34)
-        min_w_req = 1000 if chosen_ent.startswith("wiki:") else 1400
-        min_h_req = 540 if chosen_ent.startswith("wiki:") else 720
+        min_w_req = 960 if chosen_ent.startswith(("wiki:", "actor:")) else 1100
+        min_h_req = 500 if chosen_ent.startswith(("wiki:", "actor:")) else 600
         if _frame_image_9x16(raw_bytes, cropped_p, focus_x=fx, focus_y=fy, min_w=min_w_req, min_h=min_h_req):
             need_post_check = (not state.get("vision_blocked")) and is_human and (fx is None or abs(fx - 0.5) > 0.14)
             if need_post_check and not _vision_verify_cropped_still(cropped_p, expected, narration, state):
