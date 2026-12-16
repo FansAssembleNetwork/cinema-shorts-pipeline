@@ -13,6 +13,7 @@ from script_engine import generate_validated_script
 from audio_mixer import build_audio_track, detect_universe_slug, is_marvel_universe
 from visual_composer import compose_final_video
 from youtube_uploader import detect_slot_and_publish_time, upload_scheduled_short
+from instagram_publisher import publish_reel, check_ig_health
 
 app = Flask(__name__)
 
@@ -46,6 +47,7 @@ def run_pipeline():
     mode = request.args.get("mode", "scheduled").strip().lower()
     is_preview = mode in ("preview", "unlisted", "test")
     skip_log = request.args.get("nolog", "").strip().lower() in ("1", "true", "yes")
+    ig_flag = request.args.get("ig", "").strip().lower()
     explicit_slot = request.args.get("slot", "").strip().upper()
     if explicit_slot in ("113", "NON_MARVEL", "NONMARVEL"):
         explicit_slot = "A113"
@@ -163,10 +165,30 @@ def run_pipeline():
             )
             logged_to_sheet = True
 
+        # STAGE 7: Cross-post to Instagram Reels (@fansassemblenetwork)
+        ig_auto_cfg = str(cfg.get("IG_AUTO_POST", "ON")).strip().upper() != "OFF"
+        if ig_flag in ("0", "false", "no", "off"):
+            should_post_ig = False
+        elif ig_flag in ("1", "true", "yes", "on"):
+            should_post_ig = True
+        else:
+            should_post_ig = (not is_preview) and ig_auto_cfg
+
+        ig_result = {"status": "skipped", "reason": "preview_mode" if is_preview else "disabled"}
+        if should_post_ig:
+            print(f"[STAGE 7] Publishing Reel to Instagram (+{time.time()-t_start:.1f}s)", flush=True)
+            try:
+                ig_result = publish_reel(final_mp4, script, topic=topic)
+            except Exception as ig_err:
+                print(f"[STAGE 7][IG WARN] Instagram publish failed (YouTube unaffected): {ig_err}", flush=True)
+                ig_result = {"status": "error", "error": str(ig_err)[:400]}
+        else:
+            print(f"[STAGE 7] Skipping Instagram ({ig_result['reason']})", flush=True)
+
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v20.12", "brand": "Fans Assemble Network (F.A.N.)",
+            "status": "success", "version": "v21.0", "brand": "Fans Assemble Network (F.A.N.)",
             "elapsed_sec": elapsed, "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "universe_slug": universe_slug,
             "marvel_stinger": bool(stinger_info.get("dur")), "music_query": music_query,
@@ -175,6 +197,7 @@ def run_pipeline():
             "title": script["title"], "duration_sec": round(total_dur, 2),
             "queue_action": queue_action, "logged_to_sheet": logged_to_sheet,
             "video_id": video_id, "url": f"https://youtube.com/shorts/{video_id}",
+            "instagram": ig_result,
         }), 200
     except Exception as e:
         import traceback
@@ -190,13 +213,14 @@ def health():
     vault = _load_gcs_vault()
     return jsonify({
         "status": "ok",
-        "version": "v20.12",
+        "version": "v21.0",
         "brand": "Fans Assemble Network (F.A.N.)",
         "giphy_api": "disabled_v18",
         "ai_flux": "char_dedup_strict_vision_v18_9",
         "bgm_engine": "gcs_22_universe_vault_plus_ost",
         "features": ["beat0_tmdb_logo", "22_universe_cta_like_comment_sub", "marvel_steve_rogers_stinger"],
         "apple_previews": "enabled",
+        "instagram_reels": "enabled" if (os.environ.get("IG_ACCESS_TOKEN") and os.environ.get("IG_USER_ID")) else "unconfigured",
         "gcs_vault_bucket": GCS_CLIP_BUCKET or "unset",
         "gcs_vault_clips": len(vault.get("blobs") or []),
         "stinger_assets": [b.name for b in __import__("google.cloud.storage", fromlist=["Client"]).Client().bucket(GCS_CLIP_BUCKET).list_blobs(prefix="stingers/")] if GCS_CLIP_BUCKET else [],
@@ -236,3 +260,9 @@ def admin_test_flux():
     out["flux1_status"] = r1.status_code
     out["flux1_info"] = f"ok ({len(r1.content)} bytes)" if r1.status_code == 200 else (r1.text or "")[:240]
     return jsonify(out), 200
+
+
+@app.route("/admin/test-ig", methods=["POST", "GET"])
+def admin_test_ig():
+    res = check_ig_health()
+    return jsonify(res), (200 if res.get("ok") else 502)
