@@ -807,67 +807,146 @@ _MASKED_ICON_RE = re.compile(
 
 
 def _enhance_cinematic_ai_prompt(prompt_text, state=None):
-    """Build ultra-detailed, film-accurate single-frame 9:16 prompt with layered textures and zero actor-name safety triggers."""
+    """Build ultra-detailed, film-accurate single-frame 9:16 prompt using a 38-character positive-only live-action Visual Bible."""
     base = _sanitize_flux_prompt(prompt_text)
     # Strip real actor names so Cloudflare FLUX never trips celebrity likeness 400 flags
     base = re.sub(
-        r"\b(robert downey jr\.?|robert downey junior|rdj|chris evans|benedict cumberbatch|tom holland|hugh jackman|ryan reynolds|elizabeth olsen|scarlett johansson|chris hemsworth|mark ruffalo)\b",
+        r"\b(robert downey jr\.?|robert downey junior|rdj|chris evans|benedict cumberbatch|tom holland|"
+        r"hugh jackman|ryan reynolds|elizabeth olsen|scarlett johansson|chris hemsworth|mark ruffalo|"
+        r"teyonah parris|lashana lynch|brie larson|kelsey grammer|lewis pullman|florence pugh|"
+        r"pedro pascal|vanessa kirby|joseph quinn|ebon moss-bachrach|tom hiddleston|anthony mackie|"
+        r"sebastian stan|patrick stewart|ian mckellen|james marsden|channing tatum|ryan gosling|"
+        r"flynn gray|amy adams|matt smith|mia goth|timoth[eé]e chalamet|zendaya|robert pattinson|"
+        r"david corenswet|daniel radcliffe|alan rickman|michael gambon|ralph fiennes)\b",
         "",
         base,
         flags=re.IGNORECASE,
     )
+    # Strip negative clauses ("NO X", "without X") that FLUX misinterprets as positive visual tokens
+    base = re.sub(r"\((?:strictly\s+)?no\b[^)]*\)", "", base, flags=re.IGNORECASE)
+    base = re.sub(r"\b(?:strictly\s+)?no\s+[a-z0-9\-\s]{2,28}(?=[,.;]|$)", "", base, flags=re.IGNORECASE)
     base = re.sub(r"\s+", " ", base).strip(" ,.-")
     beat_low = base.lower()
     world_low = f"{beat_low} {(state or {}).get('fallback_entity', '')}".lower()
 
-    extra_char_bible = (
-        (("spacegodzilla", "space godzilla", "cosmic titan"),
-         "SpaceGodzilla: colossal 400-foot upright bipedal MonsterVerse kaiju with charcoal-obsidian crocodilian armored scales, twin towering jagged translucent amethyst-crystal spires erupting from both shoulders, glowing golden-orange crystalline brow crest, massive muscular tail, shot from low ground level through torrential storm rain and burning city skyscrapers for immense titan scale (strictly dark photorealistic IMAX VFX, NO wings, NO cartoon crocodile, NO robed human figure)"),
-        (("godzilla",),
-         "Godzilla: colossal 400-foot upright bipedal MonsterVerse kaiju with rough charcoal-black armored reptilian hide and jagged bioluminescent electric-blue dorsal fins glowing through thick ocean storm fog and rain, low-angle ground camera with tiny distant helicopters for massive scale (strictly photorealistic IMAX live-action VFX, NO cartoon look, NO wings)"),
-        (("kong",),
-         "Kong: colossal 350-foot battle-scarred giant titan ape with weathered dark shaggy fur, intense realistic eyes, and massive scarred brow standing amid misty Hollow Earth cliffs or storm-drenched ruined skyscrapers, tiny helicopters in fog for colossal scale (strictly photorealistic IMAX live-action VFX, NO glowing chest crystal, NO cartoon gorilla)"),
+    master_char_bible = (
+        # --- MCU / AVENGERS: DOOMSDAY ---
+        (("doctor doom", "victor von doom", "dr doom"),
+         "Doctor Doom: imposing live-action Latverian sovereign wearing a sleek sculpted brushed-silver metallic faceplate molded smoothly to human facial contours with sharp angular brow ridges and deep recessed shadowed eye slits, heavy rough-woven dark forest-green hooded wool cloak fastened by twin tarnished brass circular clasps over dark charcoal gunmetal high-tech plated armor and armored gauntlets crackling with emerald-green arcane energy inside a stormy misty steel citadel"),
+        (("monica rambeau", "photon"),
+         "Monica Rambeau: heroic Black woman in her early 30s with voluminous natural dark coiled hair and determined expression, wearing a sleek fitted matte white-and-black paneled tactical space flight suit with subtle silver seam lines and faint white-blue cosmic energy shimmering along her fingertips"),
+        (("maria rambeau", "binary"),
+         "Maria Rambeau as Binary: heroic Black woman in her late 30s with neat dark braided hair and radiant glowing golden-white eyes, wearing a sleek structured white-and-deep-crimson armored superhero flight suit with metallic red shoulder pauldrons, crimson sash, and blazing golden solar aura illuminating her face"),
+        (("sentry", "bob reynolds"),
+         "Sentry (Bob Reynolds): athletic clean-shaven young man in his early 30s with bare unmasked human face, short tousled golden-blonde hair, intense glowing golden eyes, wearing a form-fitting matte-gold and dark-navy paneled superhero suit with a weathered navy fabric cape and brushed-gold S belt buckle radiating subtle warm golden light in overcast city haze"),
+        (("the void", "void shadow", "shadow walls", "black room"),
+         "The Void: eerie pitch-black ink-shadow human silhouette with two tiny incandescent white pinpoint eyes and curling dark smoke tendrils creeping across cracked urban concrete under cold desaturated Thunderbolts cinema lighting"),
         (("doctor strange", "stephen strange", "sorcerer supreme"),
-         "Doctor Strange: rugged man in his 40s with neat dark goatee and silver-streaked temples, layered dark-navy textured mystic sorcerer tunic with stitched cloth sashes, billowing crimson Cloak of Levitation with sculpted high gold-trimmed collar, weathered bronze Eye of Agamotto amulet, glowing golden-orange Eldritch mandala sparks orbiting his hands (strictly live-action superhero film costume, NO wooden wizard staff, NO pointy hat)"),
+         "Doctor Strange: rugged man in his 40s with neat dark goatee and silver-streaked temples, wearing layered dark-navy textured mystic sorcerer robes with stitched cloth sashes, billowing crimson Cloak of Levitation with sculpted high gold-trimmed collar, weathered bronze Eye of Agamotto medallion, and glowing golden-orange Eldritch mandala sparks orbiting his hands"),
         (("clea",),
-         "Clea: fierce pale platinum-blonde woman in a sleek textured dark-violet and gunmetal paneled superhero battle suit with subtle geometric silver-purple armor accents and flowing violet cape, gripping a blazing violet-white crystalline mystic blade slicing a jagged electrified dimensional rift in mid-air"),
+         "Clea: fierce pale platinum-blonde woman in a sleek textured dark-violet and gunmetal paneled superhero battle suit with geometric silver-purple armor trim and flowing violet cape, gripping a glowing violet-white crystalline mystic blade slicing an electrified purple dimensional tear"),
         (("dormammu",),
          "Dormammu: colossal cosmic entity towering inside swirling violet-and-obsidian fractal space, immense face formed of shifting dark-purple cosmic energy ridges and burning incandescent violet eyes surrounded by floating geometric astral monoliths"),
-        (("doctor doom", "victor von doom", "dr doom"),
-         "Doctor Doom: menacing armored sovereign in a battle-scarred riveted brushed-steel faceplate with shadowed eye slits, heavy rough-woven dark forest-green hooded wool cloak over dark gunmetal Latverian tech-plate armor with aged brass clasps, crackling emerald-green arcane energy surging around his armored gauntlet inside a dark stormy mist-shrouded iron citadel or fractured green-lit multiverse void (strictly NO orange Doctor Strange sling-ring portal, NO bright sunlit medieval castle)"),
-        (("nano gauntlet", "infinity stones", "infinity gauntlet", "snap"),
-         "Nano Gauntlet: extreme cinematic close-up of battle-scarred crimson-and-gold interlocking nanotech armor gauntlet holding six blindingly radiant faceted Infinity Stones embedded in the knuckles, intense golden-violet energy lightning veining up the scratched metal forearm, drifting embers and dark smoky battlefield bokeh"),
-        (("tony stark", "iron man"),
-         "Iron Man armor: battle-damaged dark-crimson and brushed-gold interlocking nanotech superhero armor with glowing blue-white chest arc reactor, micro-scratched metallic plates, scorched seams, and drifting embers on a smoky overcast nocturnal battlefield"),
-        (("time heist", "quantum", "sacred timeline", "branching timeline"),
-         "Quantum Timeline Rupture: luminous golden-blue braided quantum timeline filaments fracturing in dark cosmic space, high-detail metallic quantum tunnel rings emitting refracted prismatic light and floating crystalline time shards"),
-        (("paradox", "tva", "time variance authority"),
-         "TVA Control Room: sleek 1970s retro-futuristic wood-paneled Time Variance Authority command deck with warm amber-gold CRT timeline monitors, holographic golden branching sacred timeline filaments, and atmospheric moody tungsten cinema lighting"),
         (("loki", "god of stories"),
-         "Loki: lean pale man with windswept shoulder-length black hair in weathered dark-emerald woven linen and leather robes with aged gold clasps, gripping luminous emerald-gold braided timeline light strands in cosmic shadow"),
+         "Loki: lean pale man with windswept shoulder-length black hair and intense green eyes, wearing weathered dark-emerald woven linen and leather Asgardian robes with aged bronze clasps, gripping luminous emerald-gold braided timeline light strands in deep cosmic shadow"),
+        (("scarlet witch", "wanda maximoff", "wanda"),
+         "Scarlet Witch: pale woman with windswept auburn waves and glowing crimson eyes, wearing a weathered dark-crimson sculpted leather bodice and tattered burgundy wool coat with a forged dark-red metallic tiara crown, translucent crimson chaos magic wisps curling around her fingertips"),
+        (("tony stark", "iron man"),
+         "Iron Man: battle-scuffed dark-crimson and brushed-gold interlocking nanotech superhero armor with glowing cyan-white chest arc reactor, micro-scratched titanium seams, and drifting sparks on a smoky overcast battlefield"),
+        (("nano gauntlet", "infinity stones", "infinity gauntlet"),
+         "Nano Gauntlet: dramatic close-up of battle-scarred crimson-and-gold interlocking nanotech armor gauntlet embedded with six blindingly radiant faceted Infinity Stones across the knuckles, golden-violet energy lightning veining up the scratched forearm"),
+        (("steve rogers", "captain america"),
+         "Steve Rogers Captain America: athletic broad-shouldered man in weathered dark-navy tactical chainmail-textured star-spangled superhero suit with brown leather straps, battle-scratched circular vibranium red-silver-blue shield strapped to his arm"),
+        (("sam wilson",),
+         "Sam Wilson Captain America: heroic Black man in sleek dark-navy, silver, and red Vibranium flight suit with high-tech articulated metallic wing pack and brushed circular vibranium shield"),
+        (("thor",),
+         "Thor: muscular bearded Asgardian warrior with windswept shoulder-length blonde hair and crackling electric-blue lightning arcing from his eyes, wearing dark gunmetal etched scale armor, flowing crimson cape, gripping battle-worn Stormbreaker axe"),
+        (("spider-man", "peter parker", "symbiote"),
+         "Spider-Man: athletic young superhero in finely woven red-and-navy textured fabric suit with raised matte-black webbing and expressive white lenses, glossy black organic liquid symbiote tendrils creeping over his shoulder under wet night streetlights"),
+        (("deadpool", "wade wilson"),
+         "Deadpool: lean agile mercenary in scuffed matte red-and-black paneled tactical leather suit with fine black stitching, expressive white eye lenses, twin katana hilts strapped across his back"),
+        (("wolverine", "logan"),
+         "Wolverine: grizzled muscular man in his late 40s with messy spiky dark hair and thick mutton-chop sideburns, wearing a battle-worn matte yellow-and-navy paneled tactical X-Men suit with three gleaming brushed-adamantium claws extended from each fist"),
+        (("hulk", "bruce banner"),
+         "Hulk: towering hyper-muscular emerald-green gamma giant with realistic skin pores, veins, tangled dark hair, and torn charcoal trousers standing amid shattered concrete dust"),
+        (("black panther", "shuri"),
+         "Black Panther: agile warrior in sleek matte-black woven vibranium panther suit etched with subtle silver-gold geometric Wakandan patterns and faint violet kinetic energy highlights"),
+        (("daredevil", "matt murdock"),
+         "Daredevil: grim urban vigilante in scuffed dark-oxblood armored tactical suit with sculpted horned cowl over the upper face and wrapped boxing hand wraps under rain-slicked Hell's Kitchen neon"),
+        # --- X-MEN ---
+        (("hank mccoy", "beast"),
+         "Dr. Hank McCoy (X-Men Beast): broad-shouldered humanoid mutant scientist with aristocratic human facial structure, neatly combed royal-indigo blue hair, short fine blue velvet fur across his human face and hands, thin round wire-frame eyeglasses, wearing a crisp buttoned white cotton medical lab coat over a dark navy collared shirt inside a sleek sterile brushed-steel X-Mansion medical laboratory"),
+        (("professor x", "charles xavier"),
+         "Professor Charles Xavier: dignified bald older man in a tailored charcoal tweed suit seated in a sleek futuristic metallic hoverchair inside the curved silver steel Cerebro chamber"),
+        (("magneto", "erik lehnsherr"),
+         "Magneto: commanding silver-haired older mutant wearing a sculpted dark-burgundy and deep-plum armored suit with flowing crimson cape and sleek curved crimson metallic helmet, floating steel girders suspended behind him"),
+        (("cyclops", "scott summers"),
+         "Cyclops: athletic man in dark-navy and gold-piped tactical X-Men uniform wearing a sleek metallic ruby-quartz combat visor glowing with an intense crimson optic beam"),
+        (("gambit", "remy lebeau"),
+         "Gambit: lean charismatic mutant with messy brown hair in a worn brown leather duster trench coat over dark-magenta plated vest and metallic head-sock, gripping a kinetic glowing magenta playing card and brushed-steel bo staff"),
+        (("storm", "ororo"),
+         "Storm: regal Black woman with flowing billowing pure-white hair and luminous glowing white eyes, wearing a sleek dark-charcoal textured tactical cape-suit surrounded by crackling atmospheric thunderclouds and lightning"),
+        # --- FANTASTIC FOUR ---
+        (("reed richards", "mister fantastic"),
+         "Reed Richards: thoughtful man in his 40s with neatly trimmed mustache and silver-templed dark hair, wearing a retro-futuristic ribbed sky-blue and white knit Fantastic Four uniform with circular blue-white 4 chest emblem"),
+        (("sue storm", "invisible woman"),
+         "Sue Storm: poised blonde woman in a retro-futuristic ribbed sky-blue and white Fantastic Four uniform projecting a shimmering translucent crystalline force-field barrier from her outstretched hands"),
+        (("johnny storm", "human torch"),
+         "Johnny Storm: athletic young blonde man in a scorched sky-blue and white Fantastic Four uniform wreathed in realistic roaring orange-gold plasma flames trailing embers into the night sky"),
+        (("ben grimm", "the thing"),
+         "Ben Grimm (The Thing): massive hulking rocky humanoid hero composed of realistically weathered interlocking terracotta-orange stone plates with expressive pale-blue eyes, wearing a blue-and-white Fantastic Four tunic"),
+        # --- STAR WARS: STARFIGHTER & STAR WARS ---
+        (("kade auberon", "starfighter", "rogue pilot"),
+         "Kade Auberon: ruggedly handsome jaded rogue pilot in his early 40s with tousled sandy-blonde hair and stubble, wearing a weathered olive-and-tan distressed leather flight jacket with worn metal utility buckles inside a gritty, lived-in starfighter cockpit lit by warm amber instrument gauges and hyperspace starlight"),
+        (("rone acroline",),
+         "Rone Acroline: determined teenage boy in worn layered earth-toned galactic traveler tunic clutching a small mysterious glowing artifact inside a dusty industrial starport hangar"),
+        (("darth vader", "vader"),
+         "Darth Vader: towering obsidian-armored Sith Lord in gleaming black sculpted respirator helmet, ribbed leather body armor, blinking chest control box, heavy flowing black cape, gripping a blazing crimson lightsaber blade in misty dark Imperial corridors"),
+        (("mandalorian", "din djarin", "grogu"),
+         "The Mandalorian: lone armored bounty hunter in mirror-polished hammered beskar steel T-visor helmet, weathered brown cape, and bandolier walking through dusty Outer Rim canyon light alongside a tiny green wide-eared Force child in a tan robe"),
+        # --- DUNE / MONSTERVERSE / DC / HARRY POTTER ---
+        (("paul atreides",),
+         "Paul Atreides: pale intense young man with tousled dark curls and vivid ice-blue spice eyes wearing a dusty matte-charcoal Fremen stillsuit with nose-tubes under harsh golden Arrakis desert sunlight"),
+        (("chani",),
+         "Chani: fierce young Fremen warrior woman with sun-kissed skin, windswept dark curls, and vivid blue-within-blue eyes wearing a sand-dusted charcoal Fremen stillsuit and desert headscarf"),
+        (("sandworm", "shai-hulud"),
+         "Shai-Hulud Sandworm: colossal eyeless circular-mawed desert worm lined with thousands of crystalline teeth erupting from golden Arrakis dunes, weathered tan segmented hide enveloped in towering airborne sand plumes"),
+        (("spacegodzilla", "space godzilla", "cosmic titan"),
+         "SpaceGodzilla: colossal 400-foot upright bipedal MonsterVerse kaiju with charcoal-obsidian armored crocodilian scales, twin towering jagged translucent amethyst-crystal spires erupting from both shoulders, glowing golden-orange crystal brow crest, massive muscular tail, filmed from low street level through torrential storm rain and burning skyscrapers"),
+        (("godzilla",),
+         "Godzilla: colossal 400-foot upright bipedal MonsterVerse kaiju with rough charcoal-black armored reptilian hide and jagged bioluminescent electric-blue dorsal fins glowing through dense storm fog and rain, low-angle ground camera with tiny distant helicopters"),
+        (("kong",),
+         "Kong: colossal 350-foot battle-scarred giant titan ape with weathered dark shaggy fur, deep intelligent eyes, and scarred brow standing amid misty Hollow Earth cliffs with tiny helicopters for scale"),
+        (("batman", "bruce wayne"),
+         "Batman: grim broad-shouldered vigilante in heavily textured charcoal-grey tactical armor, stitched matte-black leather cowl with pointed ears, heavy wet black cape standing on a rain-drenched Gothic rooftop under sodium streetlights"),
+        (("superman", "clark kent"),
+         "Superman: heroic clean-shaven man with neat dark hair and curl, wearing a bright textured royal-blue suit with bold crimson-and-gold diamond S emblem and flowing crimson cape backlit by golden daylight clouds"),
+        (("dumbledore",),
+         "Albus Dumbledore: wise elderly wizard with long flowing silver beard, half-moon spectacles, and richly embroidered midnight-blue and silver velvet robes gripping the carved Elder Wand inside a torch-lit stone cavern"),
+        (("snape",),
+         "Severus Snape: gaunt pale wizard with shoulder-length jet-black hair and dark piercing eyes wearing a high-collared flowing black wool frock coat inside a candlelit stone dungeon"),
+        (("voldemort",),
+         "Lord Voldemort: chilling gaunt hairless dark wizard with chalk-pale serpentine features, slit nostrils, and tattered flowing black robes raising a pale yew wand amid billowing emerald-black smoke"),
+        (("harry potter",),
+         "Harry Potter: determined young wizard with messy dark hair, round thin glasses, and faint lightning forehead scar wearing dark Hogwarts robes raising an illuminated wand in moody castle mist"),
+        (("time heist", "quantum", "sacred timeline", "branching timeline"),
+         "Quantum Timeline Rupture: luminous golden-blue braided quantum timeline filaments fracturing in dark cosmic space, intricate metallic quantum rings emitting refracted prismatic light and floating crystalline shards"),
+        (("paradox", "tva", "time variance authority"),
+         "TVA Control Room: sleek 1970s retro-futuristic wood-paneled Time Variance Authority command deck with warm amber-gold CRT timeline monitors, holographic golden branching timeline filaments, and moody tungsten lighting"),
     )
 
     extra_env_bible = (
         (("dark dimension",),
-         "Environment: surreal Marvel Dark Dimension packed with floating iridescent violet, magenta, and obsidian fractal crystal monoliths, impossible inverted gravity shards, glowing cosmic dust nebulae and refracted violet light shafts (NO medieval stone castle, NO wax candles, NO clip-art runes)"),
+         "Environment: surreal Marvel Dark Dimension packed with floating iridescent violet, magenta, and obsidian fractal crystal monoliths, inverted gravity shards, glowing cosmic dust nebulae and refracted violet light shafts"),
         (("incursion", "timeline collision", "multiverse collapse", "fractured reality", "cosmic rift", "violet portal", "purple portal", "secret wars"),
-         "Environment: catastrophic sky-splitting multiversal incursion where fractured city skylines bleed upside-down into each other through torn blazing crimson-and-violet dimensional shockwaves, floating concrete debris, glowing atmospheric haze and volumetric light rays"),
+         "Environment: catastrophic sky-splitting multiversal incursion where fractured city skylines bleed upside-down into each other through torn blazing crimson-and-violet dimensional shockwaves, floating concrete debris, and volumetric light rays"),
     )
 
     suppress_base = {
         "spacegodzilla": "godzilla",
         "mechagodzilla": "godzilla",
-        "miles morales": "spider-man",
-        "spider-man 2099": "spider-man",
-        "spider-gwen": "spider-man",
-        "black suit spider-man": "spider-man",
-        "red hulk": "hulk",
-        "knull": "venom",
-        "carnage": "venom",
-        "darth vader": "thrawn",
-        "darth maul": "thrawn",
-        "mandalorian": "thrawn",
-        "varang": "jake sully",
+        "maria rambeau": "monica rambeau",
+        "darth vader": "kade auberon",
     }
     suppressed = set()
     char_hits = []
@@ -875,7 +954,7 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
     max_prev_count = 0
     matched_keys = set()
 
-    for kws, spec in list(extra_char_bible) + list(_CHARACTER_VISUAL_BIBLE):
+    for kws, spec in list(master_char_bible) + list(_CHARACTER_VISUAL_BIBLE):
         primary_key = kws[0]
         if primary_key in suppressed or primary_key in matched_keys:
             continue
@@ -908,25 +987,25 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
         "dramatic medium theatrical hero frame on 50mm anamorphic cinema lens",
         "dynamic over-the-shoulder action shot on 35mm anamorphic lens showing motion and environment depth",
         "cinematic low-angle three-quarter theatrical shot on 40mm anamorphic lens with volumetric rim lighting",
-        "tight dramatic close-up focusing on intense action, costume texture, and glowing practical energy on 85mm cinema lens",
+        "tight dramatic close-up focusing on intense expression, costume craftsmanship, and practical energy on 85mm cinema lens",
     )
     shot_framing = camera_angles[max_prev_count % len(camera_angles)]
 
     parts = [f"Single continuous full-bleed theatrical live-action blockbuster film still ({shot_framing}): {base}."]
     if char_hits:
-        parts.append("Authentic character and costume detail: " + "; ".join(char_hits) + ".")
+        parts.append("Character and costume craft: " + "; ".join(char_hits) + ".")
     if env_hits:
         parts.append(" ".join(env_hits) + ".")
     parts.append(
         "Ultra-crisp layered foreground, midground, and atmospheric background detail with practical volumetric lighting, "
-        "airborne sparks, dust motes, realistic reflections, weathered metal and cloth textures (never flat CGI, never an empty void)."
+        "airborne sparks, dust motes, realistic reflections, weathered metal and woven cloth textures."
     )
     parts.append(f"Cinematography: {world_spec}.")
     parts.append(
-        "One unified uninterrupted borderless vertical 9:16 photograph filling top edge to bottom edge, "
-        "authentic 35mm Kodak film grain, strictly NO text, NO words, NO letters, NO captions, NO runes, NO split-screen."
+        "One unified uninterrupted borderless vertical 9:16 live-action cinema photograph filling edge to edge, "
+        "authentic 35mm Kodak film grain, clean pure visual scene free of overlaid graphics or typography."
     )
-    return " ".join(parts)[:2200]
+    return " ".join(parts)[:2350]
 
 
 
@@ -1096,7 +1175,7 @@ def _generate_ai_scene(prompt_text, out_jpg, beat_idx=0, state=None, is_explicit
 
 
 _UNRELEASED_TMDB_RE = re.compile(
-    r"\b(doomsday|secret wars|open world|supernova|boiling point|brand new day|beyond the spider-verse|"
+    r"\b(secret wars|open world|supernova|boiling point|beyond the spider-verse|"
     r"dune[:\s]+(?:part\s*three|messiah)|batman\s+part\s*ii|batman\s*2|shrek\s*5|incredibles\s*3|"
     r"frozen\s*3|coco\s*2|avatar\s*[45]|black panther\s*iii|starfighter|man of tomorrow|"
     r"hunt for gollum|harry potter\s*\(?hbo|house of the dragon\s*season\s*[34])\b",
@@ -1384,7 +1463,7 @@ def _pick_clean_yt_candidate(lines):
 
 
 def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=5, focus_out=None):
-    """Score widescreen movie/TV stills: accept crisp in-movie frames while strictly rejecting posters, behind-the-scenes set photos, and wrong foreground leads."""
+    """Score widescreen movie/TV stills: accept crisp in-movie frames while rejecting posters, BTS set photos, and wrong-character swaps."""
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state.get("vision_blocked"):
         return None
@@ -1399,12 +1478,12 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
         f"Expected movie/TV scene: '{expected_subject}'\n"
         "Pick the single best CRISP IN-MOVIE LIVE-ACTION SCREENCAP from these candidates.\n"
         "HARD REJECT (score <= 2, return best_index=-1 ONLY if EVERY candidate fails):\n"
-        "- BEHIND-THE-SCENES / SET PHOTOS: film crew, directors sitting in folding chairs, people holding iPads/scripts/clapperboards, studio cameras/lights, red-carpet/premiere/interview photos.\n"
-        "- Theatrical posters, floating-head ensemble collages, text/title cards, logos, comic drawings, or toy/merch photos.\n"
-        "- Frames where an UNMENTIONED character dominates a close-up (e.g. do NOT pick Yelena Belova, Red Guardian, Bucky, U.S. Agent / John Walker, or Thanos unless named above).\n"
+        "- BEHIND-THE-SCENES / SET PHOTOS: film crew, directors in folding chairs, people holding iPads/scripts, cameras, studio lights, red carpets, or interviews.\n"
+        "- Theatrical posters, floating-head ensemble collages, promo art with logos/text, comic drawings, or toys.\n"
+        "- WRONG HERO / IDENTITY SWAP: If a specific character is named above (e.g. Maria Rambeau / Binary, Monica Rambeau, Beast, Sentry, Loki, Doctor Strange), REJECT any close-up dominated by a DIFFERENT unmentioned hero (e.g. do NOT pick Captain Marvel / Carol Danvers, Ms. Marvel, Nick Fury, Yelena Belova, Red Guardian, Bucky, or U.S. Agent unless named above).\n"
         "SCORING GUIDE (DO NOT OVER-REJECT REAL IN-MOVIE FRAMES):\n"
         "- Score 8-10: Exact named character or exact iconic in-movie scene in crisp theatrical lighting.\n"
-        "- Score 6-7: Authentic, crisp in-movie live-action frame from the RIGHT franchise matching the character, mood, or iconic location (e.g. Thunderbolts/Sentry, Avengers/Doomsday, Loki, Doctor Strange, Hogwarts, Starfighter) — even if an unshown character is absent.\n"
+        "- Score 6-7: Authentic, crisp in-movie live-action frame from the RIGHT franchise showing the named character OR matching the iconic setting/world (e.g. Avengers/Doomsday, Thunderbolts, Loki TVA, Hogwarts, Starfighter) without substituting the wrong hero in close-up.\n"
         "- Measure focus_x (0.08=left, 0.50=center, 0.92=right) and focus_y (0.20=upper, 0.38=mid) on the main subject's face or focal center.\n"
         'Return STRICT JSON ONLY: {"best_index": 0, "score": 7, "focus_x": 0.5, "focus_y": 0.34}.'
     )

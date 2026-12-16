@@ -440,7 +440,7 @@ NARRATION & VISUAL RULES (STRICT):
    - For EVERY `"real_scene"` beat, set `beat_tmdb_title` strictly to the ALREADY RELEASED movie/TV title matching that beat (e.g. `"Thunderbolts*"`, `"Loki"`, `"Avengers: Endgame"`, `"Doctor Strange in the Multiverse of Madness"`, `"Godzilla x Kong: The New Empire"`, `"Dune: Part Two"`).
    - In `expected_subject`, name the EXACT visible character and action in 3-6 words (e.g. `"Bob Reynolds Sentry glowing golden"`, `"Loki holding glowing green timelines"`, `"Doctor Strange casting emerald magic"`).
    - NO LITERAL PUNS OR TEXT PROPS IN `ai_scene_prompt`: Never put vials, bottles, screens, signs, books, runes, or text graphics in `ai_scene_prompt`. Describe authentic IMAX live-action cinema frames.
-   - Doctor Doom `ai_scene_prompt` rule: ALWAYS specify a clean-shaven riveted silver steel faceplate mask with shadowed eye slits and dark emerald hooded cloak over gunmetal armor — NEVER a bare bearded face or medieval gold crown.
+   - ULTRA-DETAILED POSITIVE-ONLY CHARACTER PROMPTS: For EVERY character in `ai_scene_prompt`, describe exact live-action facial structure, hair, skin tone, costume colors/materials, pose, lighting, and setting using ONLY positive descriptions (NEVER write negative "NO X" lists, because FLUX draws the negated words!). Examples: Doctor Doom = sculpted brushed-silver metallic faceplate with shadowed eye slits, dark emerald hooded wool cloak over gunmetal armor; Beast (Hank McCoy) = humanoid blue-furred mutant scientist with human face, royal-blue hair, round glasses, crisp white lab coat; Monica Rambeau = Black woman with dark natural coils in matte white-and-black tactical flight suit; Maria Rambeau / Binary = Black woman with dark braids in luminous white-and-crimson cosmic armor; Sentry = clean-shaven blonde hero in matte-gold and dark-navy suit with navy cape.
 4. Output a 3-6 word `music_search_query` matching this franchise's iconic sound.
 5. {ending_rule}
 
@@ -462,7 +462,7 @@ Return STRICT JSON:
       "beat_tmdb_title": "Already-released movie or TV show title",
       "expected_subject": "3 to 6 word exact character and scene visible on screen",
       "scene_clip_query": "Clean raw movie scene search query",
-      "ai_scene_prompt": "Vivid 35mm live-action cinematic movie still prompt describing exact character/costume/lighting—NO text, NO logos, NO beard on Doom",
+      "ai_scene_prompt": "Rich 35mm live-action cinema still describing exact character appearance (face, hair, skin tone, exact costume materials/colors), action, lighting, and detailed movie setting using positive descriptions only",
       "motion": "zoom_in | zoom_out | pan_left | pan_right",
       "pause_after_ms": 120
     }}
