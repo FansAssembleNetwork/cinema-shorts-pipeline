@@ -28,7 +28,7 @@ BANNED_CLICHES = (
     "dark energy signature",
     "answer remains",
     "fate of the multiverse",
-    "this speculation suggests",
+    "this speculation suggests", "this speculates", "speculates that",
     "theories suggest",
     "it is worth noting",
     "beyond any repair",
@@ -446,7 +446,7 @@ NARRATION & VISUAL RULES (STRICT):
 
 Return STRICT JSON:
 {{
-  "title": "High-curiosity, unique title under 58 chars with 1 emoji ending in #Shorts",
+  "title": "High-curiosity title under 58 chars that MUST include the movie or franchise name (e.g. Avengers Doomsday, Star Wars Starfighter, Dune, Godzilla) + 1 emoji ending in #Shorts",
   "description": "2-sentence curiosity summary + 'New Fans Assemble Network (F.A.N.) breakdowns drop daily at 6:16 PM & 1:13 AM IST 👀' + 'Images & metadata via TMDB.' + 4-5 targeted hashtags",
   "franchise": "{topic_packet['franchise']}",
   "tmdb_search_title": "{topic_packet.get('tmdb_fallback', topic_packet['upcoming_title'])}",

@@ -67,7 +67,7 @@ _SOFT_BREAK_WORDS = {"and", "but", "or", "for", "with", "into", "from", "when", 
 
 # High-impact words highlighted in cinematic gold on mobile captions
 _HIGHLIGHT_WORDS = {
-    "doom", "doomsday", "wanda", "maximoff", "scarlet", "witch", "loki", "tony", "stark",
+    "doom", "", "wanda", "maximoff", "scarlet", "witch", "loki", "tony", "stark",
     "strange", "spider-man", "peter", "parker", "venom", "symbiote", "eddie", "deadpool",
     "wolverine", "logan", "beast", "monica", "binary", "clea", "sentry", "void", "galactus",
     "thanos", "paradox", "anchor", "multiverse", "incursion", "battleworld", "yggdrasil",
@@ -1151,7 +1151,7 @@ def _resolve_released_tmdb_queries(entity_title):
 
 
 def _fetch_tmdb_assets_for_entity(entity_title):
-    """Fetch ONLY candid live-action screencaps: episode stills for TV shows (no character promo posters) and low-vote 1080p movie frames (no theatrical posters)."""
+    """Fetch candid live-action screencaps: TV episode stills, press stills for 2025+ releases (including official trailer HD frames), and low-vote 1080p frames for older movies."""
     if not TMDB_API_KEY or not entity_title:
         return {"stills": [], "yt_keys": []}
 
@@ -1159,7 +1159,7 @@ def _fetch_tmdb_assets_for_entity(entity_title):
     if not search_queries:
         return {"stills": [], "yt_keys": []}
 
-    stills, cast_stills, yt_keys, seen = [], [], [], set()
+    stills, cast_stills, trailer_stills, yt_keys, seen = [], [], [], [], set()
     visited_ids = set()
 
     for q_title in search_queries:
@@ -1176,6 +1176,10 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                 if mtype not in ("movie", "tv") or not mid or (mtype, mid) in visited_ids:
                     continue
                 visited_ids.add((mtype, mid))
+                rel_date = (item.get("release_date") or item.get("first_air_date") or "")
+                is_recent_release = (rel_date >= "2025-01-01") or any(
+                    k in q_title.lower() for k in ("doomsday", "thunderbolts", "starfighter", "supernova", "dune: part three")
+                )
 
                 if mtype == "tv":
                     tv_ep_stills = []
@@ -1199,6 +1203,7 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                     stills.extend(tv_ep_stills[:24])
                     break
 
+                # Movies: recent 2025+ releases keep 4K press stills; older movies skip top-voted theatrical posters
                 ir = requests.get(
                     f"https://api.themoviedb.org/3/{mtype}/{mid}/images",
                     params={"api_key": TMDB_API_KEY},
@@ -1209,47 +1214,79 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                         b for b in ir.json().get("backdrops", [])[:80]
                         if b.get("iso_639_1") is None
                         and b.get("file_path")
-                        and float(b.get("aspect_ratio") or 0) >= 1.65
-                        and (b.get("width") or 0) >= 1500
-                        and (b.get("height") or 0) >= 780
+                        and float(b.get("aspect_ratio") or 0) >= 1.60
+                        and (b.get("width") or 0) >= 1200
+                        and (b.get("height") or 0) >= 650
                     ]
-                    if len(all_bds) > 28:
-                        all_bds = all_bds[12:]
-                    elif len(all_bds) > 16:
-                        all_bds = all_bds[8:]
-                    elif len(all_bds) > 10:
-                        all_bds = all_bds[4:]
+                    if is_recent_release:
+                        # Recent films (Thunderbolts*, Doomsday, Starfighter): only skip top 2 if large pool, keep 4K press stills!
+                        if len(all_bds) > 14:
+                            all_bds = all_bds[2:]
+                        random.shuffle(all_bds)
+                        ordered_bds = all_bds
+                    else:
+                        if len(all_bds) > 28:
+                            all_bds = all_bds[10:]
+                        elif len(all_bds) > 16:
+                            all_bds = all_bds[6:]
+                        elif len(all_bds) > 10:
+                            all_bds = all_bds[3:]
 
-                    hd_1080_clean = [
-                        b for b in all_bds
-                        if 1800 <= (b.get("width") or 0) <= 2100
-                        and (b.get("height") or 0) <= 1200
-                        and (b.get("vote_count") or 0) <= 3
-                    ]
-                    hd_1080_rest = [
-                        b for b in all_bds
-                        if 1800 <= (b.get("width") or 0) <= 2100
-                        and (b.get("height") or 0) <= 1200
-                        and b not in hd_1080_clean
-                    ]
-                    random.shuffle(hd_1080_clean)
-                    random.shuffle(hd_1080_rest)
-                    ordered_bds = hd_1080_clean + hd_1080_rest
-                    if len(ordered_bds) < 6:
-                        other_hd = [b for b in all_bds if b not in ordered_bds and (b.get("vote_count") or 0) <= 3]
-                        random.shuffle(other_hd)
-                        ordered_bds.extend(other_hd)
+                        hd_1080_clean = [
+                            b for b in all_bds
+                            if 1800 <= (b.get("width") or 0) <= 2100
+                            and (b.get("height") or 0) <= 1200
+                            and (b.get("vote_count") or 0) <= 3
+                        ]
+                        hd_1080_rest = [
+                            b for b in all_bds
+                            if 1800 <= (b.get("width") or 0) <= 2100
+                            and (b.get("height") or 0) <= 1200
+                            and b not in hd_1080_clean
+                        ]
+                        random.shuffle(hd_1080_clean)
+                        random.shuffle(hd_1080_rest)
+                        ordered_bds = hd_1080_clean + hd_1080_rest
+                        if len(ordered_bds) < 8:
+                            other_hd = [b for b in all_bds if b not in ordered_bds]
+                            random.shuffle(other_hd)
+                            ordered_bds.extend(other_hd)
 
-                    for b in ordered_bds[:16]:
+                    for b in ordered_bds[:18]:
                         u = f"https://image.tmdb.org/t/p/original{b['file_path']}"
                         if u not in seen:
                             seen.add(u)
                             stills.append(u)
 
+                # For 2025+ releases (Doomsday, Thunderbolts*, Starfighter), also pull official YouTube trailer HD frames (Vision-verified)
+                if is_recent_release:
+                    try:
+                        vr = requests.get(
+                            f"https://api.themoviedb.org/3/{mtype}/{mid}/videos",
+                            params={"api_key": TMDB_API_KEY, "language": "en-US"},
+                            timeout=(4, 5),
+                        )
+                        if vr.status_code == 200:
+                            vids = [
+                                v for v in vr.json().get("results", [])
+                                if v.get("site") == "YouTube"
+                                and v.get("type") in ("Trailer", "Teaser", "Clip")
+                                and v.get("key")
+                            ]
+                            for v in vids[:6]:
+                                vk = v["key"]
+                                yt_keys.append(vk)
+                                u = f"https://i.ytimg.com/vi/{vk}/maxresdefault.jpg"
+                                if u not in seen:
+                                    seen.add(u)
+                                    trailer_stills.append(u)
+                    except Exception:
+                        pass
+
                 try:
                     cr = requests.get(f"https://api.themoviedb.org/3/{mtype}/{mid}/credits", params={"api_key": TMDB_API_KEY}, timeout=(4, 6))
                     if cr.status_code == 200:
-                        for actor in (cr.json().get("cast") or [])[:4]:
+                        for actor in (cr.json().get("cast") or [])[:5]:
                             pid = actor.get("id")
                             if not pid:
                                 continue
@@ -1263,14 +1300,12 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                                     continue
                                 if (tg.get("image_type") or "").lower() != "backdrop":
                                     continue
-                                if float(tg.get("aspect_ratio") or 0) < 1.60:
+                                if float(tg.get("aspect_ratio") or 0) < 1.55:
                                     continue
                                 fp = tg.get("file_path")
                                 if not fp or tg.get("iso_639_1") is not None:
                                     continue
-                                if (tg.get("width") or 0) < 1500 or (tg.get("width") or 0) > 2100 or (tg.get("height") or 0) < 780:
-                                    continue
-                                if (tg.get("vote_count") or 0) > 3:
+                                if (tg.get("width") or 0) < 1200 or (tg.get("height") or 0) < 650:
                                     continue
                                 u = f"https://image.tmdb.org/t/p/original{fp}"
                                 if u not in seen:
@@ -1286,14 +1321,17 @@ def _fetch_tmdb_assets_for_entity(entity_title):
             print(f"[TMDB FETCH WARN] {q_title}: {e}", flush=True)
 
     random.shuffle(cast_stills)
+    random.shuffle(trailer_stills)
     merged = []
-    max_len = max(len(stills), len(cast_stills))
+    max_len = max(len(stills), len(cast_stills), len(trailer_stills))
     for i in range(max_len):
         if i < len(stills):
             merged.append(stills[i])
         if i < len(cast_stills):
             merged.append(cast_stills[i])
-    print(f"[TMDB POOL] '{entity_title}' -> queries={search_queries} backdrops={len(stills)} cast_scenes={len(cast_stills)} yt_thumbs=0", flush=True)
+        if i < len(trailer_stills):
+            merged.append(trailer_stills[i])
+    print(f"[TMDB POOL] '{entity_title}' -> queries={search_queries} backdrops={len(stills)} cast_scenes={len(cast_stills)} yt_thumbs={len(trailer_stills)}", flush=True)
     return {"stills": merged[:48], "yt_keys": yt_keys}
 
 
@@ -1346,7 +1384,7 @@ def _pick_clean_yt_candidate(lines):
 
 
 def _vision_pick_best_image(candidate_paths, expected_subject, narration, state, min_score=5, focus_out=None):
-    """Score widescreen movie/TV stills: accept crisp candid scenes matching the character OR franchise setting (score 6-9), while strictly rejecting posters and wrong foreground leads."""
+    """Score widescreen movie/TV stills: accept crisp in-movie frames while strictly rejecting posters, behind-the-scenes set photos, and wrong foreground leads."""
     valid = [(i, p) for i, p in enumerate(candidate_paths) if p and os.path.exists(p)]
     if not valid or state.get("vision_blocked"):
         return None
@@ -1359,13 +1397,14 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
     prompt_text = (
         f"Narration: '{narration}'\n"
         f"Expected movie/TV scene: '{expected_subject}'\n"
-        "Pick the single best CRISP LIVE-ACTION MOVIE/SERIES SCREENCAP from these candidates.\n"
-        "HARD REJECT ONLY (score <= 2, return best_index=-1 ONLY if EVERY image fails):\n"
-        "- Theatrical posters, floating-head ensemble collages, text/logos, comic art, or merch.\n"
-        "- Frames where a completely UNMENTIONED character dominates a close-up (e.g. do NOT pick Yelena Belova, Red Guardian, Bucky, or Thanos unless named above).\n"
-        "SCORING GUIDE (DO NOT OVER-REJECT GOOD MOVIE FRAMES):\n"
-        "- Score 8-10: Exact named character or exact iconic moment visible in crisp live-action lighting.\n"
-        "- Score 6-7: Authentic, crisp live-action movie/TV frame from the RIGHT franchise matching the character, mood, or iconic location (e.g. Hogwarts hall/cave, Thunderbolts battle/Sentry, Loki TVA/throne, Strange magic) — even if an unfilmed villain like Doctor Doom is absent or the exact prop isn't visible!\n"
+        "Pick the single best CRISP IN-MOVIE LIVE-ACTION SCREENCAP from these candidates.\n"
+        "HARD REJECT (score <= 2, return best_index=-1 ONLY if EVERY candidate fails):\n"
+        "- BEHIND-THE-SCENES / SET PHOTOS: film crew, directors sitting in folding chairs, people holding iPads/scripts/clapperboards, studio cameras/lights, red-carpet/premiere/interview photos.\n"
+        "- Theatrical posters, floating-head ensemble collages, text/title cards, logos, comic drawings, or toy/merch photos.\n"
+        "- Frames where an UNMENTIONED character dominates a close-up (e.g. do NOT pick Yelena Belova, Red Guardian, Bucky, U.S. Agent / John Walker, or Thanos unless named above).\n"
+        "SCORING GUIDE (DO NOT OVER-REJECT REAL IN-MOVIE FRAMES):\n"
+        "- Score 8-10: Exact named character or exact iconic in-movie scene in crisp theatrical lighting.\n"
+        "- Score 6-7: Authentic, crisp in-movie live-action frame from the RIGHT franchise matching the character, mood, or iconic location (e.g. Thunderbolts/Sentry, Avengers/Doomsday, Loki, Doctor Strange, Hogwarts, Starfighter) — even if an unshown character is absent.\n"
         "- Measure focus_x (0.08=left, 0.50=center, 0.92=right) and focus_y (0.20=upper, 0.38=mid) on the main subject's face or focal center.\n"
         'Return STRICT JSON ONLY: {"best_index": 0, "score": 7, "focus_x": 0.5, "focus_y": 0.34}.'
     )
@@ -2118,7 +2157,7 @@ def _fetch_fandom_wiki_stills(expected_subject, narration, franchise_blob, state
 
 
 def _plan_interleaved_ai_slots(beats, fallback_entity, state):
-    """Strictly non-adjacent interleaved planner: Beat 0 ALWAYS real, real stills spaced randomly between AI beats (never stacked back-to-back)."""
+    """Strictly non-adjacent interleaved planner: ALWAYS schedules 4 non-adjacent real slots on a 9-beat Short (Beat 0 always real, CTA always AI) so at least 3-4 real movie shots land."""
     total_beats = max(1, len(beats))
     last_idx = total_beats - 1
     full_blob = " ".join(
@@ -2127,9 +2166,9 @@ def _plan_interleaved_ai_slots(beats, fallback_entity, state):
     ).lower()
     is_monsterverse = any(k in full_blob for k in ("godzilla", "kong", "monsterverse", "spacegodzilla", "supernova"))
 
-    # Max strictly non-adjacent slots in [0 .. last_idx-1] is ceil((total_beats - 1) / 2)
-    max_non_adj = max(1, (total_beats) // 2)
-    real_target_count = min(max_non_adj, max(3, int(round(total_beats * (0.55 if is_monsterverse else 0.45)))))
+    # On 9 beats: max strictly non-adjacent slots in [0..7] is 4 (e.g. [0, 2, 4, 6] or [0, 2, 5, 7])
+    max_non_adj = max(1, total_beats // 2)
+    real_target_count = min(max_non_adj, max(4 if total_beats >= 8 else 3, int(round(total_beats * (0.55 if is_monsterverse else 0.45)))))
 
     chosen_real = [0]
     tier1_real, tier2_real, tier3_real = [], [], []
@@ -2151,6 +2190,7 @@ def _plan_interleaved_ai_slots(beats, fallback_entity, state):
         elif has_released or (vmode != "ai_scene" and not has_unfilmed):
             tier2_real.append(i)
         else:
+            # Also allow Doom/Avengers/franchise beats as Tier 3 so we never under-schedule real slots to only 2!
             tier3_real.append(i)
 
     def _pick_non_adjacent(pool):
@@ -2167,12 +2207,11 @@ def _plan_interleaved_ai_slots(beats, fallback_entity, state):
 
     _pick_non_adjacent(tier1_real)
     _pick_non_adjacent(tier2_real)
-    if is_monsterverse:
-        _pick_non_adjacent(tier3_real)
+    _pick_non_adjacent(tier3_real)
 
     # Deterministic spaced fill if random order blocked a valid non-adjacent slot (e.g. picked 3 blocking 2&4)
     if len(chosen_real) < real_target_count:
-        eligible = set(tier1_real) | set(tier2_real) | (set(tier3_real) if is_monsterverse else set())
+        eligible = set(tier1_real) | set(tier2_real) | set(tier3_real)
         for s in range(2, last_idx):
             if len(chosen_real) >= real_target_count:
                 break
@@ -2212,7 +2251,7 @@ def _resolve_beat_visual(idx, beat, dur, entity_cache, work_dir, claim_fn, state
     is_human = False if (is_cta_beat or has_unfilmed_solo) else _is_human_character_beat(beat, idx=idx)
 
     # Beat 0 ALWAYS attempts real stills first; body beats follow the 50/50 interleaved plan
-    want_real_this_beat = (idx == 0) or ((idx in real_target_indices) and (not is_cta_beat) and (not has_unfilmed_solo))
+    want_real_this_beat = (idx == 0) or ((idx in real_target_indices) and (not is_cta_beat))
 
     cand_entities = []
     for ent_name in (entity, state.get("fallback_entity", "")):
