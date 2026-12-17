@@ -1355,10 +1355,8 @@ def _fetch_tmdb_assets_for_entity(entity_title):
                             for v in vids[:6]:
                                 vk = v["key"]
                                 yt_keys.append(vk)
-                                u = f"https://i.ytimg.com/vi/{vk}/maxresdefault.jpg"
-                                if u not in seen:
-                                    seen.add(u)
-                                    trailer_stills.append(u)
+                                # Disabled v21.2: YT maxresdefault thumbnails often contain burned-in promo/clip banner text
+                                pass
                     except Exception:
                         pass
 
@@ -1479,7 +1477,7 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
         "Pick the single best CRISP IN-MOVIE LIVE-ACTION SCREENCAP from these candidates.\n"
         "HARD REJECT (score <= 2, return best_index=-1 ONLY if EVERY candidate fails):\n"
         "- BEHIND-THE-SCENES / SET PHOTOS: film crew, directors in folding chairs, people holding iPads/scripts, cameras, studio lights, red carpets, or interviews.\n"
-        "- Theatrical posters, floating-head ensemble collages, promo art with logos/text, comic drawings, or toys.\n"
+        "- Theatrical posters, floating-head ensemble collages, YouTube clip/trailer thumbnails, promo banners, ANY burned-in words, letters, or cropped edge text (such as CLIP, TRAILER, title cards, dates, pipe | separators, or logos anywhere in the frame), comic drawings, or toys.\n"
         "- WRONG HERO / IDENTITY SWAP: If a specific character is named above (e.g. Maria Rambeau / Binary, Monica Rambeau, Beast, Sentry, Loki, Doctor Strange), REJECT any close-up dominated by a DIFFERENT unmentioned hero (e.g. do NOT pick Captain Marvel / Carol Danvers, Ms. Marvel, Nick Fury, Yelena Belova, Red Guardian, Bucky, or U.S. Agent unless named above).\n"
         "SCORING GUIDE (DO NOT OVER-REJECT REAL IN-MOVIE FRAMES):\n"
         "- Score 8-10: Exact named character or exact iconic in-movie scene in crisp theatrical lighting.\n"
@@ -1531,7 +1529,7 @@ def _vision_verify_cropped_still(cropped_path, expected_subject, narration, stat
             "Look ONLY at what is actually visible inside THIS vertical 9:16 image and return ok=false if ANY of these apply:\n"
             "1) It is a promotional poster, floating-head collage, metallic/bronze tribute poster, shattered-glass poster composite, or logo/emblem wallpaper (e.g. slashed Deadpool emblem) instead of a real candid movie scene.\n"
             "2) The narration/subject names a specific character (e.g. Doctor Strange, Agent Paradox, Tony Stark, Logan, Loki, Clea), and THAT character is missing, sliced in half at the edge, or replaced by an unmentioned co-star (e.g. Wanda instead of Strange).\n"
-            "3) The frame is heavily blurred, has visible poster text/watermarks, or is unrecognizable.\n"
+            "3) The frame is heavily blurred, unrecognizable, OR shows ANY overlaid/burned-in text, letters, sliced or partial words near the edges (e.g. CLIP, TRAILER, title cards, dates, pipe | separators), watermarks, or studio logos.\n"
             'Return STRICT JSON: {"ok": true, "reason": "5-10 word check"}.'
         )
         parts = [
