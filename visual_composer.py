@@ -1478,7 +1478,7 @@ def _vision_pick_best_image(candidate_paths, expected_subject, narration, state,
         "HARD REJECT (score <= 2, return best_index=-1 ONLY if EVERY candidate fails):\n"
         "- BEHIND-THE-SCENES / SET PHOTOS: film crew, directors in folding chairs, people holding iPads/scripts, cameras, studio lights, red carpets, or interviews.\n"
         "- Theatrical posters, floating-head ensemble collages, YouTube clip/trailer thumbnails, promo banners, ANY burned-in words, letters, or cropped edge text (such as CLIP, TRAILER, title cards, dates, pipe | separators, or logos anywhere in the frame), comic drawings, or toys.\n"
-        "- WRONG HERO / IDENTITY SWAP: If a specific character is named above (e.g. Maria Rambeau / Binary, Monica Rambeau, Beast, Sentry, Loki, Doctor Strange), REJECT any close-up dominated by a DIFFERENT unmentioned hero (e.g. do NOT pick Captain Marvel / Carol Danvers, Ms. Marvel, Nick Fury, Yelena Belova, Red Guardian, Bucky, or U.S. Agent unless named above).\n"
+        "- WRONG HERO / IDENTITY SWAP: Prioritize the primary character named in Narration above (if Narration names Beast, Hank McCoy, Monica Rambeau, or Maria Rambeau, match THAT character, NOT expected_subject drift). REJECT any frame dominated by a DIFFERENT unmentioned hero (e.g. do NOT pick Captain Marvel / Carol Danvers, Ms. Marvel, Nick Fury, Yelena Belova, Red Guardian, Bucky, or U.S. Agent unless Narration explicitly names them).\n"
         "SCORING GUIDE (DO NOT OVER-REJECT REAL IN-MOVIE FRAMES):\n"
         "- Score 8-10: Exact named character or exact iconic in-movie scene in crisp theatrical lighting.\n"
         "- Score 6-7: Authentic, crisp in-movie live-action frame from the RIGHT franchise showing the named character OR matching the iconic setting/world (e.g. Avengers/Doomsday, Thunderbolts, Loki TVA, Hogwarts, Starfighter) without substituting the wrong hero in close-up.\n"
@@ -1528,7 +1528,7 @@ def _vision_verify_cropped_still(cropped_path, expected_subject, narration, stat
             f"Expected subject: '{expected_subject}'\n"
             "Look ONLY at what is actually visible inside THIS vertical 9:16 image and return ok=false if ANY of these apply:\n"
             "1) It is a promotional poster, floating-head collage, metallic/bronze tribute poster, shattered-glass poster composite, or logo/emblem wallpaper (e.g. slashed Deadpool emblem) instead of a real candid movie scene.\n"
-            "2) The narration/subject names a specific character (e.g. Doctor Strange, Agent Paradox, Tony Stark, Logan, Loki, Clea), and THAT character is missing, sliced in half at the edge, or replaced by an unmentioned co-star (e.g. Wanda instead of Strange).\n"
+            "2) The narration OR expected subject names a specific character (e.g. Beast, Monica Rambeau, Maria Rambeau, Doctor Strange, Agent Paradox, Tony Stark, Logan, Loki, Clea), and THAT character is missing, sliced in half at the edge, or replaced by an unmentioned co-star (e.g. Captain Marvel / Carol Danvers instead of Beast or Monica, or Wanda instead of Strange).\n"
             "3) The frame is heavily blurred, unrecognizable, OR shows ANY overlaid/burned-in text, letters, sliced or partial words near the edges (e.g. CLIP, TRAILER, title cards, dates, pipe | separators), watermarks, or studio logos.\n"
             'Return STRICT JSON: {"ok": true, "reason": "5-10 word check"}.'
         )
