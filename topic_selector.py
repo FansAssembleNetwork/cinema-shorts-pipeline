@@ -61,7 +61,7 @@ MARVEL_PRIORITY_POOL = [
     (
         "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "The Marvels",
         "Monica Rambeau trapped in the X-Men universe with Beast and Binary setting up the Earth-616 collision",
-        "Verified canon: In The Marvels (2023) mid-credits scene, Monica Rambeau wakes in a white X-Men medical bay alongside Maria Rambeau as Binary and Dr. Hank McCoy (Beast), who confirms she crossed into another reality and mentions Professor Charles Xavier. No Darkhold appeared here."
+        "Verified canon: In The Marvels (2023) mid-credits scene, Monica Rambeau wakes in a white X-Men medical bay alongside Maria Rambeau as Binary and blue-furred Dr. Hank McCoy (Beast) wearing round glasses and a lab coat, who mentions Professor Charles Xavier. No Darkhold appeared here."
     ),
     (
         "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Spider-Man: No Way Home",
@@ -277,14 +277,14 @@ def _prioritize_calendar_by_hype(cal_rows):
         hype = str(row[8]).strip() if len(row) > 8 else ""
         hype_up = hype.upper()
 
-        # Skip archived, paused, skipped, or cooled titles from Col I / Manual Override
-        if any(k in hype_up for k in ("ARCHIVE", "PAUSED", "SKIP", "COOLED")):
+        # Skip archived titles that released >45 days ago
+        if "ARCHIVE" in hype_up:
             continue
 
-        if "JUST RELEASED" in hype_up or "NOW HYPE" in hype_up:
+        if "NOW HYPE" in hype_up:
             prio = 0
             now_hype_titles.append(title)
-        elif "NOW" in hype_up:
+        elif "JUST RELEASED" in hype_up:
             prio = 1
             now_hype_titles.append(title)
         elif "RISING HYPE" in hype_up:
@@ -630,7 +630,7 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, fran
             c for c in calendar_items
             if not is_marvel_franchise(f"{c.get('franchise', '')} {c.get('title', '')}")
         ]
-        now_wave = [c for c in non_marvel_cal if any(k in c.get("launch_window", "").lower() for k in ("now", "just released"))]
+        now_wave = [c for c in non_marvel_cal if "now" in c.get("launch_window", "").lower()]
         pool = now_wave if now_wave else non_marvel_cal
         recent_titles_blob = " ".join(past_entries[-6:]).lower()
         unrepeated = [c for c in pool if c["title"].split(":")[0].strip().lower() not in recent_titles_blob]
