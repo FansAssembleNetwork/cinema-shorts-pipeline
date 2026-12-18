@@ -1,5 +1,8 @@
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 import requests
 
@@ -21,16 +24,16 @@ def _clean_hashtag(text):
 def build_reel_caption(script, topic=None):
     """Build an Instagram Reels-optimized caption from the YouTube Short script."""
     topic = topic or {}
-    raw_title = str(script.get("title") or topic.get("upcoming_title") or "Movie Theory").strip()
+    raw_title = str(
+        script.get("title") or topic.get("upcoming_title") or "Movie Theory"
+    ).strip()
     title = re.sub(r"\s*#shorts\b", "", raw_title, flags=re.IGNORECASE).strip()
 
     raw_desc = str(script.get("description") or "").strip()
     desc_lines = []
     for line in raw_desc.splitlines():
         s = line.strip()
-        if not s:
-            continue
-        if s.startswith("#") or "youtube.com" in s.lower():
+        if not s or s.startswith("#") or "youtube.com" in s.lower():
             continue
         s = re.sub(r"#shorts\b", "", s, flags=re.IGNORECASE).strip()
         if s:
@@ -51,7 +54,9 @@ def build_reel_caption(script, topic=None):
             tags.append(t)
 
     up_title = str(topic.get("upcoming_title") or "").split("(")[0].strip()
-    franchise = str(script.get("franchise") or topic.get("franchise") or "").split("(")[0].strip()
+    franchise = str(
+        script.get("franchise") or topic.get("franchise") or ""
+    ).split("(")[0].strip()
     _add_tag(_clean_hashtag(up_title))
     _add_tag(_clean_hashtag(franchise))
     if script.get("_is_marvel"):
@@ -64,16 +69,23 @@ def build_reel_caption(script, topic=None):
     parts = [f"🎬 {title}"]
     if summary and summary.lower() != title.lower():
         parts.append(summary)
-    parts.append("👇 Drop your theory below & follow @fansassemblenetwork for daily movie breakdowns!")
+    parts.append(
+        "👇 Drop your theory below & follow @fansassemblenetwork "
+        "for daily movie breakdowns!"
+    )
     parts.append(" ".join(tags[:8]))
     return "\n\n".join(parts)[:2150]
 
 
 def check_ig_health():
-    """Read-only check of @fansassemblenetwork identity and daily Reels publishing quota."""
+    """Read-only check of @fansassemblenetwork identity and Reels quota."""
     token, ig_user_id = _get_ig_config()
     if not token or not ig_user_id:
-        return {"ok": False, "configured": False, "error": "IG_ACCESS_TOKEN or IG_USER_ID not set"}
+        return {
+            "ok": False,
+            "configured": False,
+            "error": "IG_ACCESS_TOKEN or IG_USER_ID not set",
+        }
     headers = {"Authorization": f"Bearer {token}"}
     try:
         r_acc = requests.get(
@@ -102,22 +114,43 @@ def check_ig_health():
         return {"ok": False, "configured": True, "error": str(e)}
 
 
-def publish_reel(mp4_path, script, topic=None, thumb_offset_ms=2000):
-    """
-    Publish a local 9:16 MP4 directly to Instagram Reels via Meta's Resumable Upload API
-    (graph.facebook.com + rupload.facebook.com). Requires no public GCS staging bucket.
-    """
-    token, ig_user_id = _get_ig_config()
-    if not token or not ig_user_id:
-        return {"status": "skipped", "reason": "missing_ig_credentials"}
-    if not os.path.isfile(mp4_path):
-        raise FileNotFoundError(f"MP4 not found for Instagram upload: {mp4_path}")
+def _transcode_ig_safe_mp4(src_mp4, dst_mp4):
+    """Transcode to lightweight strict Meta Reels MP4 (~4-7 MB) for fast rupload."""
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    vf = (
+        "scale=1080:1920:force_original_aspect_ratio=decrease,"
+        "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,format=yuv420p"
+    )
+    cmd = [
+        ffmpeg, "-y", "-i", src_mp4,
+        "-vf", vf,
+        "-c:v", "libx264", "-profile:v", "high", "-level", "4.0",
+        "-preset", "veryfast", "-crf", "24",
+        "-maxrate", "3000k", "-bufsize", "6000k",
+        "-r", "30", "-g", "60",
+        "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
+        "-movflags", "+faststart",
+        dst_mp4,
+    ]
+    res = subprocess.run(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120
+    )
+    if (
+        res.returncode != 0
+        or not os.path.isfile(dst_mp4)
+        or os.path.getsize(dst_mp4) < 10000
+    ):
+        err_tail = (res.stderr or b"").decode("utf-8", errors="ignore")[-300:]
+        raise RuntimeError(f"ffmpeg IG transcode failed: {err_tail}")
+    return dst_mp4
 
+
+def _upload_and_publish_once(
+    mp4_path, caption, token, ig_user_id, thumb_offset_ms, use_octet_ct=False
+):
     file_size = os.path.getsize(mp4_path)
-    caption = build_reel_caption(script, topic=topic)
     auth_bearer = {"Authorization": f"Bearer {token}"}
 
-    # 1. Initialize resumable REELS container
     init_payload = {
         "media_type": "REELS",
         "upload_type": "resumable",
@@ -125,7 +158,9 @@ def publish_reel(mp4_path, script, topic=None, thumb_offset_ms=2000):
         "share_to_feed": True,
         "thumb_offset": int(thumb_offset_ms),
     }
-    if (os.environ.get("IG_LABEL_AI") or "").strip().lower() in ("1", "true", "yes"):
+    if (os.environ.get("IG_LABEL_AI") or "").strip().lower() in (
+        "1", "true", "yes"
+    ):
         init_payload["is_ai_generated"] = True
 
     r_init = requests.post(
@@ -135,61 +170,91 @@ def publish_reel(mp4_path, script, topic=None, thumb_offset_ms=2000):
         timeout=30,
     )
     if r_init.status_code >= 400:
-        raise RuntimeError(f"IG container init failed ({r_init.status_code}): {r_init.text[:400]}")
+        raise RuntimeError(
+            f"IG container init failed ({r_init.status_code}): {r_init.text[:400]}"
+        )
     init_data = r_init.json()
     container_id = init_data.get("id")
-    upload_uri = init_data.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{GRAPH_API_VERSION}/{container_id}"
+    upload_uri = init_data.get("uri") or (
+        f"https://rupload.facebook.com/ig-api-upload/"
+        f"{GRAPH_API_VERSION}/{container_id}"
+    )
     if not container_id:
         raise RuntimeError(f"IG container init missing id: {init_data}")
-    print(f"[STAGE 7][IG] Container initialized: {container_id} ({file_size / (1024*1024):.2f} MB)", flush=True)
+    mb = file_size / (1024 * 1024)
+    print(
+        f"[STAGE 7][IG] Container initialized: {container_id} ({mb:.2f} MB)",
+        flush=True,
+    )
 
-    # 2. Stream raw MP4 binary directly to rupload.facebook.com
     upload_headers = {
         "Authorization": f"OAuth {token}",
         "offset": "0",
         "file_size": str(file_size),
-        "Content-Type": "application/octet-stream",
     }
+    if use_octet_ct:
+        upload_headers["Content-Type"] = "application/octet-stream"
+
     with open(mp4_path, "rb") as f_mp4:
-        r_up = requests.post(upload_uri, headers=upload_headers, data=f_mp4, timeout=(15, 180))
+        mp4_bytes = f_mp4.read()
+    r_up = requests.post(
+        upload_uri, headers=upload_headers, data=mp4_bytes, timeout=(15, 180)
+    )
     if r_up.status_code >= 400:
-        raise RuntimeError(f"IG binary upload failed ({r_up.status_code}): {r_up.text[:400]}")
+        raise RuntimeError(
+            f"IG binary upload failed ({r_up.status_code}): {r_up.text[:400]}"
+        )
     print(f"[STAGE 7][IG] Binary upload ok: {r_up.text[:160]}", flush=True)
 
-    # 3. Poll container processing status until FINISHED (max 120s)
-    deadline = time.time() + 120
+    deadline = time.time() + 180
     last_status = "UNKNOWN"
     while time.time() < deadline:
         time.sleep(5)
-        r_st = requests.get(
-            f"{GRAPH_BASE}/{container_id}",
-            params={"fields": "status_code,status"},
-            headers=auth_bearer,
-            timeout=20,
-        )
-        st_data = r_st.json() if r_st.content else {}
+        try:
+            r_st = requests.get(
+                f"{GRAPH_BASE}/{container_id}",
+                params={"fields": "status_code,status"},
+                headers=auth_bearer,
+                timeout=20,
+            )
+            if r_st.status_code >= 500:
+                continue
+            st_data = r_st.json() if r_st.content else {}
+        except Exception:
+            continue
         last_status = str(st_data.get("status_code") or "").upper()
-        print(f"[STAGE 7][IG] Container {container_id} status={last_status}", flush=True)
+        print(
+            f"[STAGE 7][IG] Container {container_id} status={last_status}",
+            flush=True,
+        )
         if last_status == "FINISHED":
             break
         if last_status in ("ERROR", "EXPIRED"):
             raise RuntimeError(f"IG container processing failed: {st_data}")
     else:
-        raise TimeoutError(f"IG container {container_id} timed out (last status={last_status})")
+        raise TimeoutError(
+            f"IG container {container_id} timed out (last status={last_status})"
+        )
 
-    # 4. Publish container to Reels + Feed
-    r_pub = requests.post(
-        f"{GRAPH_BASE}/{ig_user_id}/media_publish",
-        headers={**auth_bearer, "Content-Type": "application/json"},
-        json={"creation_id": container_id},
-        timeout=30,
-    )
-    if r_pub.status_code >= 400:
-        raise RuntimeError(f"IG media_publish failed ({r_pub.status_code}): {r_pub.text[:400]}")
-    pub_data = r_pub.json()
-    media_id = pub_data.get("id")
+    pub_data = None
+    for pub_try in range(2):
+        r_pub = requests.post(
+            f"{GRAPH_BASE}/{ig_user_id}/media_publish",
+            headers={**auth_bearer, "Content-Type": "application/json"},
+            json={"creation_id": container_id},
+            timeout=30,
+        )
+        if r_pub.status_code < 400:
+            pub_data = r_pub.json()
+            break
+        if pub_try == 0 and ("9007" in r_pub.text or r_pub.status_code >= 500):
+            time.sleep(6)
+            continue
+        raise RuntimeError(
+            f"IG media_publish failed ({r_pub.status_code}): {r_pub.text[:400]}"
+        )
 
-    # 5. Best-effort fetch of clickable Reel permalink
+    media_id = (pub_data or {}).get("id")
     permalink = ""
     if media_id:
         try:
@@ -204,10 +269,92 @@ def publish_reel(mp4_path, script, topic=None, thumb_offset_ms=2000):
         except Exception:
             pass
 
-    print(f"[STAGE 7][IG] Published Reel! media_id={media_id} url={permalink}", flush=True)
+    print(
+        f"[STAGE 7][IG] Published Reel! media_id={media_id} url={permalink}",
+        flush=True,
+    )
     return {
         "status": "published",
         "container_id": container_id,
         "media_id": media_id,
         "permalink": permalink,
     }
+
+
+def publish_reel(mp4_path, script, topic=None, thumb_offset_ms=2000):
+    """Publish 9:16 MP4 to Instagram Reels with IG-spec transcode & fresh-container retries."""
+    token, ig_user_id = _get_ig_config()
+    if not token or not ig_user_id:
+        return {"status": "skipped", "reason": "missing_ig_credentials"}
+    if not os.path.isfile(mp4_path):
+        raise FileNotFoundError(f"MP4 not found for Instagram upload: {mp4_path}")
+
+    caption = build_reel_caption(script, topic=topic)
+    orig_mb = os.path.getsize(mp4_path) / (1024 * 1024)
+    tmp_ig_mp4 = None
+    last_err = None
+
+    try:
+        def _get_light_mp4():
+            nonlocal tmp_ig_mp4
+            if tmp_ig_mp4 and os.path.isfile(tmp_ig_mp4):
+                return tmp_ig_mp4
+            fd, p = tempfile.mkstemp(prefix="ig_reel_", suffix=".mp4")
+            os.close(fd)
+            tmp_ig_mp4 = _transcode_ig_safe_mp4(mp4_path, p)
+            lt_mb = os.path.getsize(tmp_ig_mp4) / (1024 * 1024)
+            print(
+                f"[STAGE 7][IG] Transcoded IG-safe MP4: "
+                f"{orig_mb:.2f} MB -> {lt_mb:.2f} MB",
+                flush=True,
+            )
+            return tmp_ig_mp4
+
+        plan = [
+            (orig_mb > 9.0, False, 0),
+            (True, False, 6),
+            (True, True, 12),
+        ]
+        for idx, (want_light, use_oct, wait_s) in enumerate(plan, 1):
+            if wait_s:
+                time.sleep(wait_s)
+            try:
+                target_mp4 = _get_light_mp4() if want_light else mp4_path
+            except Exception as te:
+                print(
+                    f"[STAGE 7][IG WARN] Transcode skipped, using original: {te}",
+                    flush=True,
+                )
+                target_mp4 = mp4_path
+            try:
+                return _upload_and_publish_once(
+                    target_mp4,
+                    caption,
+                    token,
+                    ig_user_id,
+                    thumb_offset_ms,
+                    use_octet_ct=use_oct,
+                )
+            except Exception as e:
+                last_err = e
+                print(
+                    f"[STAGE 7][IG RETRY {idx}/3] Attempt failed: {e}",
+                    flush=True,
+                )
+                msg_low = str(e).lower()
+                fatal_keys = (
+                    "error validating access token",
+                    "session has expired",
+                    "permission",
+                    '"code":190',
+                    '"code":10',
+                )
+                if any(k in msg_low for k in fatal_keys):
+                    break
+        raise last_err
+    finally:
+        if tmp_ig_mp4 and os.path.isfile(tmp_ig_mp4):
+            try:
+                os.remove(tmp_ig_mp4)
+            except OSError:
+                pass

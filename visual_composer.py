@@ -875,7 +875,7 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
          "Daredevil: grim urban vigilante in scuffed dark-oxblood armored tactical suit with sculpted horned cowl over the upper face and wrapped boxing hand wraps under rain-slicked Hell's Kitchen neon"),
         # --- X-MEN ---
         (("hank mccoy", "beast"),
-         "Dr. Hank McCoy (X-Men Beast): broad-shouldered humanoid mutant scientist with aristocratic human facial structure, neatly combed royal-indigo blue hair, short fine blue velvet fur across his human face and hands, thin round wire-frame eyeglasses, wearing a crisp buttoned white cotton medical lab coat over a dark navy collared shirt inside a sleek sterile brushed-steel X-Mansion medical laboratory"),
+         "Dr. Hank McCoy (X-Men Beast): massive, bulky, heavily built broad-shouldered stocky blue-furred mutant scientist with powerful thick neck, wide leonine jaw, dense shaggy cobalt-blue fur covering his entire face, brow, ears, and large hands, wild swept-back dark-blue mane and thick sideburns, round wire-frame eyeglasses, wearing a tailored buttoned white medical lab coat over a dark navy crew-neck shirt inside a sleek brushed-steel X-Mansion medical laboratory"),
         (("professor x", "charles xavier"),
          "Professor Charles Xavier: dignified bald older man in a tailored charcoal tweed suit seated in a sleek futuristic metallic hoverchair inside the curved silver steel Cerebro chamber"),
         (("magneto", "erik lehnsherr"),
@@ -933,6 +933,41 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
          "Quantum Timeline Rupture: luminous golden-blue braided quantum timeline filaments fracturing in dark cosmic space, intricate metallic quantum rings emitting refracted prismatic light and floating crystalline shards"),
         (("paradox", "tva", "time variance authority"),
          "TVA Control Room: sleek 1970s retro-futuristic wood-paneled Time Variance Authority command deck with warm amber-gold CRT timeline monitors, holographic golden branching timeline filaments, and moody tungsten lighting"),
+        # --- EXPANDED UNIVERSE CHARACTER ANCHORS ---
+        (("bene gesserit", "reverend mother", "lady jessica", "kwisatz haderach"),
+         "Bene Gesserit Sisterhood: austere robed mystic women in draped matte-black monastic silk veils and heavy metallic head-chains standing inside a shadowed brutalist monolithic Arrakis sandstone hall lit by sparse shafts of desert dust"),
+        (("leto ii", "leto 2", "god emperor of dune", "sandworm trout", "sandtrout"),
+         "Leto II Atreides: solemn desert heir with piercing ice-blue spice eyes in a matte-charcoal Fremen stillsuit as pale leathery translucent organic sandtrout scales fuse across his forearms amid windswept golden Arrakis dunes"),
+        (("stilgar", "fremen"),
+         "Fremen Warriors: weathered desert fighters with vivid blue-in-blue spice eyes, sand-dusted charcoal Fremen stillsuits, nose-tubes, and tattered desert cloaks crouching along jagged Arrakis rock ridges"),
+        (("harkonnen", "feyd-rautha", "baron harkonnen"),
+         "House Harkonnen: chalk-pale bald imperial aristocrat in stark sculpted matte-black obsidian armor inside a cold monochrome brutalist Giedi Prime arena under harsh white-grey light"),
+        (("vecna", "upside down", "hawkins", "stranger things", "demogorgon"),
+         "Stranger Things Hawkins & Upside Down: atmospheric 1980s retro-cinema frame on 35mm grain showing shadowy ash-filled Upside Down tangled with wet obsidian vines, crackling crimson storm lightning, and eerie blue flashlight beams"),
+        (("wednesday addams", "nevermore"),
+         "Wednesday Addams: pale deadpan gothic teenage girl with twin braided jet-black pigtails wearing a tailored black-and-white striped Nevermore Academy blazer inside a misty Gothic stone courtyard"),
+        (("sauron", "gandalf", "aragorn", "frodo", "mordor", "ring of power"),
+         "Middle-earth Epic Fantasy: weathered medieval high-fantasy warriors and cloaked wizards amid misty jagged New Zealand peaks, forged ancient steel, and fiery volcanic ash under dramatic golden-hour clouds"),
+        (("jake sully", "neytiri", "na'vi", "pandora"),
+         "Pandora Na'vi: tall slender bioluminescent blue-skinned alien warriors with braided dark hair, glowing white facial freckles, and woven jungle harnesses perched on giant mossy rainforest branches at twilight"),
+        (("luffy", "zoro", "straw hat", "grand line", "one piece"),
+         "Grand Line Pirate Adventure: sun-drenched cinematic timber pirate galleon slicing through turquoise ocean spray, young captain in crimson vest and iconic yellow straw hat against towering sunlit clouds"),
+        (("tanjiro", "nezuko", "muzan", "hashira", "demon slayer"),
+         "Taisho-Era Demon Slayer: atmospheric moonlit Japanese cedar forest and timber shrine, swordsman in green-and-black checkered haori cloak gripping a razor-sharp katana wreathed in blazing amber-crimson fire arcs"),
+        (("aang", "zuko", "katara", "airbender", "fire nation"),
+         "Four Nations Elemental World: martial-arts fantasy temple inspired by East Asian architecture, young Air Nomad monk with glowing pale-blue arrow markings on his brow channeling swirling wind and elemental light"),
+        (("daemon targaryen", "rhaenyra", "jon snow", "targaryen", "westeros", "dragonstone"),
+         "Westeros Prestige Fantasy: weathered charcoal-stone castle cliffs over stormy seas, silver-haired Targaryen royal in heavy black-and-crimson fur-trimmed armor beneath a colossal scaled fire-breathing dragon"),
+        (("miles morales", "gwen stacy", "spider-verse", "miguel o'hara"),
+         "Spider-Verse Stylized Cinema: hyper-detailed graphic-novel 3D animation with crisp ink linework, halftone texture highlights, and agile black-and-red webbed Spider-Man swinging through neon-magenta and cyan Brooklyn skies"),
+        (("sonic the hedgehog", "shadow the hedgehog", "knuckles", "miles tails"),
+         "Sonic Live-Action Hybrid: sleek cobalt-blue anthropomorphic speedster hedgehog with vivid emerald eyes and red sneakers surrounded by crackling electric-blue kinetic lightning bolts on wet rain-slicked city asphalt"),
+        (("toothless", "hiccup", "shrek", "puss in boots"),
+         "DreamWorks Feature CGI: richly textured 3D cinematic fantasy frame with expressive sculpted lighting, dramatic coastal Nordic cliffs or emerald storybook forest, and detailed leather, scale, and foliage textures"),
+        (("super mario", "luigi", "bowser", "zelda", "hyrule"),
+         "Nintendo Feature Animation: vibrant hyper-detailed 3D animated fantasy kingdom with lush saturated colors, towering sunlit stone castles, gleaming gold accents, and dramatic volumetric skies"),
+        (("minecraft", "creeper", "ender dragon", "overworld"),
+         "Cinematic Voxel World: epic stylized blocky cubic landscapes with lush mossy oak blocks, glowing orange lava rivers, atmospheric volumetric sunbeams, and crisp tactile voxel textures"),
     )
 
     extra_env_bible = (
@@ -973,10 +1008,61 @@ def _enhance_cinematic_ai_prompt(prompt_text, state=None):
             if len(char_hits) >= 2:
                 break
 
+    universe_structure_bible = (
+        (('dune', 'arrakis', 'fremen', 'sandworm', 'shai-hulud', 'bene gesserit', 'kwisatz', 'leto ii', 'paul atreides', 'chani', 'stilgar', 'harkonnen', 'golden path', 'water of life', 'sandtrout'),
+         'Universe Structure (Dune): Denis Villeneuve brutalist monolithic sandstone and concrete Arrakis architecture, vast sunlit desert dunes, dusty matte-charcoal Fremen stillsuits with blue-in-blue eyes, austere bronze daylight, grounded sci-fi realism'),
+        (('avengers', 'doomsday', 'secret wars', 'marvel', 'mcu', 'x-men', 'mutant', 'doctor doom', 'latveria', 'loki', 'sentry', 'thunderbolts', 'spider-man', 'fantastic four', 'wakanda', 'deadpool', 'wolverine', 'vibranium', 'earth-616', 'earth-10005'),
+         'Universe Structure (MCU): IMAX theatrical Marvel live-action cinema, realistic weathered tactical armor and practical urban or cosmic sets, crisp 35mm film grain, dramatic teal-and-amber key lighting'),
+        (('harry potter', 'hogwarts', 'wizarding', 'dumbledore', 'voldemort', 'snape', 'hermione', 'gryffindor', 'slytherin', 'horcrux', 'quidditch'),
+         'Universe Structure (Wizarding World): atmospheric British Gothic fantasy cinema, rain-slicked Scottish stone Hogwarts corridors, warm flickering torchlight and mist, heavy dark wool wizard robes and carved wooden wands'),
+        (('godzilla', 'kong', 'monsterverse', 'monarch', 'kaiju', 'hollow earth', 'spacegodzilla', 'mechagodzilla', 'ghidorah', 'supernova'),
+         'Universe Structure (MonsterVerse): colossal 400-foot photorealistic kaiju filmed from low human street level amid torrential storm rain, ruined skyscrapers, smoke, and tiny distant helicopters for immense scale'),
+        (('star wars', 'starfighter', 'jedi', 'sith', 'darth vader', 'mandalorian', 'grogu', 'tatooine', 'coruscant', 'lightsaber', 'galactic empire', 'hyperspace', 'skywalker'),
+         'Universe Structure (Star Wars): gritty lived-in galactic sci-fi cinema, weathered brushed-metal starships, dusty Outer Rim sandstone outposts, worn layered earth-toned tunics, subtle glowing lightsaber or blaster light, anamorphic lens flare'),
+        (('batman', 'superman', 'gotham', 'metropolis', 'dcu', 'dc universe', 'joker', 'lex luthor', 'supergirl', 'justice league', 'krypton', 'arkham', 'wonder woman'),
+         'Universe Structure (DCU): high-contrast theatrical DC superhero cinema, rain-drenched Gothic Gotham gargoyles or sunlit Metropolis Art Deco skyline, heavy textured tactical suits, moody cinema lighting'),
+        (('westeros', 'targaryen', 'winterfell', "king's landing", 'house of the dragon', 'game of thrones', 'knight of the seven kingdoms', 'iron throne', 'valyrian', 'dragonstone'),
+         'Universe Structure (Westeros): prestige HBO medieval fantasy realism, weathered grey stone fortresses on misty craggy cliffs, heavy fur-trimmed wool cloaks and hammered steel armor, overcast northern twilight and ember glow'),
+        (('lord of the rings', 'middle-earth', 'mordor', 'gandalf', 'sauron', 'gollum', 'hobbit', 'shire', 'gondor', 'rohan', 'rings of power', 'tolkien'),
+         'Universe Structure (Middle-earth): sweeping New Zealand epic high-fantasy cinema, misty jagged mountain peaks, intricately carved ancient elven stone and iron citadels, weathered leather cloaks, volumetric golden-hour sunbeams'),
+        (('stranger things', 'hawkins', 'upside down', 'vecna', 'demogorgon', 'mind flayer'),
+         'Universe Structure (Stranger Things): 1980s Spielberg-meets-horror 35mm cinema, small-town Hawkins pine woods and neon arcades contrasting with the dark ash-filled Upside Down tangled in wet obsidian vines and crimson lightning'),
+        (('wednesday', 'nevermore', 'addams', 'jericho'),
+         'Universe Structure (Wednesday): gothic Tim Burton dark-academia cinema, towering black-spired Nevermore Academy stonework, misty monochrome pines, cool violet-silver moonlight, crisp black-and-white tailored silhouettes'),
+        (('pandora', "na'vi", 'avatar: fire', 'avatar: the way', 'eywa', 'jake sully', 'neytiri'),
+         "Universe Structure (Pandora): lush bioluminescent alien rainforest of Pandora, floating Hallelujah Mountains, glowing cyan-and-violet flora at twilight, tall sleek blue-skinned Na'vi figures in woven jungle gear"),
+        (('spider-verse', 'spiderverse', 'miles morales', 'gwen stacy', 'prowler', "miguel o'hara", 'beyond the spider-verse'),
+         'Universe Structure (Spider-Verse): stylized hyper-detailed animated comic-book cinema, crisp ink linework, subtle halftone print textures, vivid neon-magenta and electric-cyan Brooklyn skyline lighting'),
+        (('pixar', 'toy story', 'incredibles', 'inside out', 'monsters inc', 'monsters, inc', 'coco', 'wall-e', 'finding nemo'),
+         'Universe Structure (Pixar): feature-film Pixar 3D CGI cinematography with tactile cloth, wood, and painted-plastic micro-textures, expressive stylized characters, warm cinematic rim lighting, shallow depth of field'),
+        (('disney', 'frozen', 'moana', 'zootopia', 'encanto', 'tangled', 'lion king', 'aladdin', 'lilo & stitch'),
+         'Universe Structure (Disney): lush feature-film Walt Disney 3D animated fantasy cinematography, grand sunlit storybook kingdoms, rich magical atmospheric light, painterly skies and finely detailed textures'),
+        (('dreamworks', 'shrek', 'how to train your dragon', 'kung fu panda', 'puss in boots', 'wild robot', 'madagascar'),
+         'Universe Structure (DreamWorks): dynamic DreamWorks 3D CGI feature cinematography, dramatic sculpted landscapes, rich weathered textiles and scales, theatrical teal-and-amber rim lighting'),
+        (('one piece', 'luffy', 'grand line', 'straw hat', 'zoro', 'devil fruit', 'pirate king', 'marineford'),
+         'Universe Structure (One Piece): sun-drenched grand nautical adventure cinema, towering weathered timber pirate galleons on vivid turquoise seas, dramatic coastal fortresses, colorful vibrant maritime wardrobe, ocean spray'),
+        (('demon slayer', 'tanjiro', 'nezuko', 'muzan', 'hashira', 'infinity castle', 'kimetsu'),
+         'Universe Structure (Demon Slayer): Taisho-era Japanese dark-fantasy cinema, misty cedar forests and moonlit traditional timber shrines, bold geometric haori cloaks, gleaming katana blades trailing elemental flame or water arcs'),
+        (('airbender', 'atla', 'aang', 'zuko', 'katara', 'fire nation', 'ba sing se', 'water tribe', 'earth kingdom'),
+         'Universe Structure (Avatar: The Last Airbender): elemental martial-arts fantasy cinema inspired by East Asian and Inuit architecture, sweeping stone mountain temples, layered four-nation traditional robes, vivid elemental bending energy'),
+        (('sonic the hedgehog', 'sonic 3', 'sonic 4', 'shadow the hedgehog', 'knuckles', 'eggman', 'robotnik', 'chaos emerald'),
+         'Universe Structure (Sonic): high-speed live-action hybrid sci-fi cinema, realistic rain-slicked city streets and sleek steel laboratories illuminated by crackling electric-cobalt and golden ring-portal energy'),
+        (('minecraft', 'creeper', 'nether', 'ender dragon', 'overworld'),
+         'Universe Structure (Minecraft): stylized cinematic voxel-world adventure with dramatic volumetric god-rays, tactile blocky oak forests, glowing orange lava caverns, and mossy cubic stone architecture'),
+        (('nintendo', 'super mario', 'luigi', 'bowser', 'zelda', 'hyrule', 'pokemon', 'pikachu', 'donkey kong', 'metroid'),
+         'Universe Structure (Nintendo): vibrant high-budget Nintendo cinematic 3D animation, lush stylized fantasy kingdoms, rich saturated primary colors, gleaming golden artifacts, and dramatic sunlit skies'),
+        (('jurassic', 'back to the future', 'the matrix', 'terminator', 'indiana jones', 'ghostbusters', 'planet of the apes', 'xenomorph', 'mission: impossible', 'james bond', 'transformers'),
+         'Universe Structure (Classic Blockbuster): prestige modern theatrical blockbuster cinematography on 35mm anamorphic film grain, grounded practical locations, tactile retro-modern props and wardrobe, dramatic cinema lighting'),
+    )
     for kws, spec in extra_env_bible:
         if any(re.search(rf"\b{re.escape(k)}\b", beat_low) for k in kws):
             env_hits.append(spec)
 
+    if not env_hits:
+        for _ukws, _uspec in universe_structure_bible:
+            if any(_uk in world_low for _uk in _ukws):
+                env_hits.append(_uspec)
+                break
     world_spec = "IMAX 65mm anamorphic cinema still, f/1.4 shallow bokeh, hyper-detailed practical surfaces, micro-scratches on metal, realistic woven fabric threads, volumetric rim lighting, deep shadow falloff"
     for kws, spec in _WORLD_CINEMA_BIBLE:
         if any(re.search(rf"\b{re.escape(k)}\b", world_low) for k in kws):
