@@ -188,7 +188,7 @@ def run_pipeline():
         elapsed = round(time.time() - t_start, 1)
         print(f"[DONE] Completed in {elapsed}s -> https://youtube.com/shorts/{video_id} (logged={logged_to_sheet})", flush=True)
         return jsonify({
-            "status": "success", "version": "v21.4", "brand": "Fans Assemble Network (F.A.N.)",
+            "status": "success", "version": "v21.6", "brand": "Fans Assemble Network (F.A.N.)",
             "elapsed_sec": elapsed, "slot_tag": slot_tag, "publish_at_ist": publish_at_iso,
             "story_mode": topic["story_mode"], "universe_slug": universe_slug,
             "marvel_stinger": bool(stinger_info.get("dur")), "music_query": music_query,
@@ -213,7 +213,7 @@ def health():
     vault = _load_gcs_vault()
     return jsonify({
         "status": "ok",
-        "version": "v21.4",
+        "version": "v21.6",
         "brand": "Fans Assemble Network (F.A.N.)",
         "giphy_api": "disabled_v18",
         "ai_flux": "char_dedup_strict_vision_v18_9",

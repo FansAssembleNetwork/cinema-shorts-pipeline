@@ -1,13 +1,20 @@
+import datetime
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 import requests
 
 GRAPH_API_VERSION = os.environ.get("IG_GRAPH_VERSION", "v27.0").strip() or "v27.0"
 GRAPH_BASE = f"https://graph.facebook.com/{GRAPH_API_VERSION}"
+GCS_STAGE_BUCKET = (
+    os.environ.get("IG_GCS_BUCKET")
+    or os.environ.get("GCS_CLIP_BUCKET")
+    or "versewatch-clips-yt-shorts-auto-hub"
+).strip()
 
 
 def _get_ig_config():
@@ -115,7 +122,7 @@ def check_ig_health():
 
 
 def _transcode_ig_safe_mp4(src_mp4, dst_mp4):
-    """Transcode to lightweight strict Meta Reels MP4 (~4-7 MB) for fast rupload."""
+    """Transcode to strict Meta Reels spec with matched audio/video lengths (-shortest)."""
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
     vf = (
         "scale=1080:1920:force_original_aspect_ratio=decrease,"
@@ -125,10 +132,11 @@ def _transcode_ig_safe_mp4(src_mp4, dst_mp4):
         ffmpeg, "-y", "-i", src_mp4,
         "-vf", vf,
         "-c:v", "libx264", "-profile:v", "high", "-level", "4.0",
-        "-preset", "veryfast", "-crf", "24",
-        "-maxrate", "3000k", "-bufsize", "6000k",
+        "-preset", "veryfast", "-crf", "23",
+        "-maxrate", "3500k", "-bufsize", "7000k",
         "-r", "30", "-g", "60",
         "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
+        "-shortest",
         "-movflags", "+faststart",
         dst_mp4,
     ]
@@ -145,71 +153,63 @@ def _transcode_ig_safe_mp4(src_mp4, dst_mp4):
     return dst_mp4
 
 
-def _upload_and_publish_once(
-    mp4_path, caption, token, ig_user_id, thumb_offset_ms, use_octet_ct=False
-):
-    file_size = os.path.getsize(mp4_path)
-    auth_bearer = {"Authorization": f"Bearer {token}"}
+def _stage_mp4_to_gcs_signed_url(mp4_path, ttl_minutes=60):
+    """Upload MP4 to temporary GCS blob & return (signed_https_url, blob)."""
+    import google.auth
+    from google.auth.transport.requests import Request as GoogleAuthRequest
+    from google.cloud import storage
 
-    init_payload = {
-        "media_type": "REELS",
-        "upload_type": "resumable",
-        "caption": caption,
-        "share_to_feed": True,
-        "thumb_offset": int(thumb_offset_ms),
-    }
-    if (os.environ.get("IG_LABEL_AI") or "").strip().lower() in (
-        "1", "true", "yes"
-    ):
-        init_payload["is_ai_generated"] = True
+    if not GCS_STAGE_BUCKET:
+        raise RuntimeError("GCS_STAGE_BUCKET not configured")
 
-    r_init = requests.post(
-        f"{GRAPH_BASE}/{ig_user_id}/media",
-        headers={**auth_bearer, "Content-Type": "application/json"},
-        json=init_payload,
-        timeout=30,
+    creds, _ = google.auth.default(
+        scopes=["https://www.googleapis.com/auth/cloud-platform"]
     )
-    if r_init.status_code >= 400:
-        raise RuntimeError(
-            f"IG container init failed ({r_init.status_code}): {r_init.text[:400]}"
+    creds.refresh(GoogleAuthRequest())
+
+    sa_email = getattr(creds, "service_account_email", None)
+    if not sa_email or sa_email == "default":
+        r_meta = requests.get(
+            "http://metadata.google.internal/computeMetadata/v1/"
+            "instance/service-accounts/default/email",
+            headers={"Metadata-Flavor": "Google"},
+            timeout=5,
         )
-    init_data = r_init.json()
-    container_id = init_data.get("id")
-    upload_uri = init_data.get("uri") or (
-        f"https://rupload.facebook.com/ig-api-upload/"
-        f"{GRAPH_API_VERSION}/{container_id}"
-    )
-    if not container_id:
-        raise RuntimeError(f"IG container init missing id: {init_data}")
-    mb = file_size / (1024 * 1024)
+        if r_meta.status_code == 200 and r_meta.text.strip():
+            sa_email = r_meta.text.strip()
+
+    client = storage.Client(credentials=creds)
+    bucket = client.bucket(GCS_STAGE_BUCKET)
+    blob_name = f"tmp_ig_reels/reel_{int(time.time())}_{uuid.uuid4().hex[:8]}.mp4"
+    blob = bucket.blob(blob_name)
+    blob.upload_from_filename(mp4_path, content_type="video/mp4")
+
+    sign_kwargs = {
+        "version": "v4",
+        "expiration": datetime.timedelta(minutes=ttl_minutes),
+        "method": "GET",
+    }
+    if not hasattr(creds, "sign_bytes"):
+        if not sa_email or not creds.token:
+            raise RuntimeError("Missing service_account_email/token for V4 signing")
+        sign_kwargs["service_account_email"] = sa_email
+        sign_kwargs["access_token"] = creds.token
+
+    signed_url = blob.generate_signed_url(**sign_kwargs)
     print(
-        f"[STAGE 7][IG] Container initialized: {container_id} ({mb:.2f} MB)",
+        f"[STAGE 7][IG] Staged to GCS signed URL: gs://{GCS_STAGE_BUCKET}/{blob_name}",
         flush=True,
     )
+    return signed_url, blob
 
-    upload_headers = {
-        "Authorization": f"OAuth {token}",
-        "offset": "0",
-        "file_size": str(file_size),
-    }
-    if use_octet_ct:
-        upload_headers["Content-Type"] = "application/octet-stream"
 
-    with open(mp4_path, "rb") as f_mp4:
-        mp4_bytes = f_mp4.read()
-    r_up = requests.post(
-        upload_uri, headers=upload_headers, data=mp4_bytes, timeout=(15, 180)
-    )
-    if r_up.status_code >= 400:
-        raise RuntimeError(
-            f"IG binary upload failed ({r_up.status_code}): {r_up.text[:400]}"
-        )
-    print(f"[STAGE 7][IG] Binary upload ok: {r_up.text[:160]}", flush=True)
-
-    deadline = time.time() + 180
+def _poll_and_publish_container(container_id, token, ig_user_id):
+    """Poll container asynchronously until FINISHED, publish, and fetch permalink."""
+    auth_bearer = {"Authorization": f"Bearer {token}"}
+    deadline = time.time() + 240
     last_status = "UNKNOWN"
     while time.time() < deadline:
-        time.sleep(5)
+        time.sleep(6)
         try:
             r_st = requests.get(
                 f"{GRAPH_BASE}/{container_id}",
@@ -237,7 +237,7 @@ def _upload_and_publish_once(
         )
 
     pub_data = None
-    for pub_try in range(2):
+    for pub_try in range(3):
         r_pub = requests.post(
             f"{GRAPH_BASE}/{ig_user_id}/media_publish",
             headers={**auth_bearer, "Content-Type": "application/json"},
@@ -247,7 +247,7 @@ def _upload_and_publish_once(
         if r_pub.status_code < 400:
             pub_data = r_pub.json()
             break
-        if pub_try == 0 and ("9007" in r_pub.text or r_pub.status_code >= 500):
+        if pub_try < 2 and ("9007" in r_pub.text or r_pub.status_code >= 500):
             time.sleep(6)
             continue
         raise RuntimeError(
@@ -281,8 +281,110 @@ def _upload_and_publish_once(
     }
 
 
+def _publish_via_video_url(mp4_path, caption, token, ig_user_id, thumb_offset_ms):
+    """Primary path: async GCS signed video_url (bypasses rupload 32s cutoff)."""
+    auth_bearer = {"Authorization": f"Bearer {token}"}
+    blob = None
+    try:
+        signed_url, blob = _stage_mp4_to_gcs_signed_url(mp4_path, ttl_minutes=60)
+        init_payload = {
+            "media_type": "REELS",
+            "video_url": signed_url,
+            "caption": caption,
+            "share_to_feed": True,
+            "thumb_offset": int(thumb_offset_ms),
+        }
+        if (os.environ.get("IG_LABEL_AI") or "").strip().lower() in (
+            "1", "true", "yes"
+        ):
+            init_payload["is_ai_generated"] = True
+
+        r_init = requests.post(
+            f"{GRAPH_BASE}/{ig_user_id}/media",
+            headers={**auth_bearer, "Content-Type": "application/json"},
+            json=init_payload,
+            timeout=30,
+        )
+        if r_init.status_code >= 400:
+            raise RuntimeError(
+                f"IG video_url init failed ({r_init.status_code}): {r_init.text[:400]}"
+            )
+        container_id = (r_init.json() or {}).get("id")
+        if not container_id:
+            raise RuntimeError(f"IG video_url init missing id: {r_init.text[:300]}")
+        print(
+            f"[STAGE 7][IG] Async video_url container created: {container_id}",
+            flush=True,
+        )
+        return _poll_and_publish_container(container_id, token, ig_user_id)
+    finally:
+        if blob is not None:
+            try:
+                blob.delete()
+                print("[STAGE 7][IG] Cleaned up temp GCS Reel blob", flush=True)
+            except Exception as ce:
+                print(f"[STAGE 7][IG WARN] Temp GCS cleanup skipped: {ce}", flush=True)
+
+
+def _publish_via_rupload(mp4_path, caption, token, ig_user_id, thumb_offset_ms):
+    """Fallback path: direct resumable upload to rupload.facebook.com."""
+    file_size = os.path.getsize(mp4_path)
+    auth_bearer = {"Authorization": f"Bearer {token}"}
+    init_payload = {
+        "media_type": "REELS",
+        "upload_type": "resumable",
+        "caption": caption,
+        "share_to_feed": True,
+        "thumb_offset": int(thumb_offset_ms),
+    }
+    if (os.environ.get("IG_LABEL_AI") or "").strip().lower() in (
+        "1", "true", "yes"
+    ):
+        init_payload["is_ai_generated"] = True
+
+    r_init = requests.post(
+        f"{GRAPH_BASE}/{ig_user_id}/media",
+        headers={**auth_bearer, "Content-Type": "application/json"},
+        json=init_payload,
+        timeout=30,
+    )
+    if r_init.status_code >= 400:
+        raise RuntimeError(
+            f"IG rupload init failed ({r_init.status_code}): {r_init.text[:400]}"
+        )
+    init_data = r_init.json()
+    container_id = init_data.get("id")
+    upload_uri = init_data.get("uri") or (
+        f"https://rupload.facebook.com/ig-api-upload/"
+        f"{GRAPH_API_VERSION}/{container_id}"
+    )
+    if not container_id:
+        raise RuntimeError(f"IG rupload init missing id: {init_data}")
+    mb = file_size / (1024 * 1024)
+    print(
+        f"[STAGE 7][IG] Fallback rupload container: {container_id} ({mb:.2f} MB)",
+        flush=True,
+    )
+
+    upload_headers = {
+        "Authorization": f"OAuth {token}",
+        "offset": "0",
+        "file_size": str(file_size),
+    }
+    with open(mp4_path, "rb") as f_mp4:
+        mp4_bytes = f_mp4.read()
+    r_up = requests.post(
+        upload_uri, headers=upload_headers, data=mp4_bytes, timeout=(15, 180)
+    )
+    if r_up.status_code >= 400:
+        raise RuntimeError(
+            f"IG binary upload failed ({r_up.status_code}): {r_up.text[:400]}"
+        )
+    return _poll_and_publish_container(container_id, token, ig_user_id)
+
+
 def publish_reel(mp4_path, script, topic=None, thumb_offset_ms=2000):
-    """Publish 9:16 MP4 to Instagram Reels with IG-spec transcode & fresh-container retries."""
+    """Publish 9:16 MP4 to Instagram Reels via async GCS signed video_url."""
     token, ig_user_id = _get_ig_config()
     if not token or not ig_user_id:
         return {"status": "skipped", "reason": "missing_ig_credentials"}
@@ -292,66 +394,60 @@ def publish_reel(mp4_path, script, topic=None, thumb_offset_ms=2000):
     caption = build_reel_caption(script, topic=topic)
     orig_mb = os.path.getsize(mp4_path) / (1024 * 1024)
     tmp_ig_mp4 = None
-    last_err = None
 
     try:
-        def _get_light_mp4():
-            nonlocal tmp_ig_mp4
-            if tmp_ig_mp4 and os.path.isfile(tmp_ig_mp4):
-                return tmp_ig_mp4
+        try:
             fd, p = tempfile.mkstemp(prefix="ig_reel_", suffix=".mp4")
             os.close(fd)
             tmp_ig_mp4 = _transcode_ig_safe_mp4(mp4_path, p)
             lt_mb = os.path.getsize(tmp_ig_mp4) / (1024 * 1024)
             print(
-                f"[STAGE 7][IG] Transcoded IG-safe MP4: "
-                f"{orig_mb:.2f} MB -> {lt_mb:.2f} MB",
+                f"[STAGE 7][IG] Prepared IG-spec MP4: {orig_mb:.2f} MB -> {lt_mb:.2f} MB",
                 flush=True,
             )
-            return tmp_ig_mp4
+            target_mp4 = tmp_ig_mp4
+        except Exception as te:
+            print(f"[STAGE 7][IG WARN] Transcode skipped, using original: {te}", flush=True)
+            target_mp4 = mp4_path
 
-        plan = [
-            (orig_mb > 9.0, False, 0),
-            (True, False, 6),
-            (True, True, 12),
-        ]
-        for idx, (want_light, use_oct, wait_s) in enumerate(plan, 1):
-            if wait_s:
-                time.sleep(wait_s)
+        url_err = None
+        for attempt in range(1, 3):
             try:
-                target_mp4 = _get_light_mp4() if want_light else mp4_path
-            except Exception as te:
-                print(
-                    f"[STAGE 7][IG WARN] Transcode skipped, using original: {te}",
-                    flush=True,
-                )
-                target_mp4 = mp4_path
-            try:
-                return _upload_and_publish_once(
-                    target_mp4,
-                    caption,
-                    token,
-                    ig_user_id,
-                    thumb_offset_ms,
-                    use_octet_ct=use_oct,
+                return _publish_via_video_url(
+                    target_mp4, caption, token, ig_user_id, thumb_offset_ms
                 )
             except Exception as e:
-                last_err = e
+                url_err = e
                 print(
-                    f"[STAGE 7][IG RETRY {idx}/3] Attempt failed: {e}",
+                    f"[STAGE 7][IG WARN] Async video_url attempt {attempt}/2 failed: {e}",
                     flush=True,
                 )
                 msg_low = str(e).lower()
-                fatal_keys = (
-                    "error validating access token",
-                    "session has expired",
-                    "permission",
-                    '"code":190',
-                    '"code":10',
-                )
-                if any(k in msg_low for k in fatal_keys):
+                if any(
+                    k in msg_low
+                    for k in (
+                        "error validating access token",
+                        "session has expired",
+                        "permission",
+                        '"code":190',
+                        '"code":10',
+                    )
+                ):
+                    raise
+                if "sign" in msg_low or "403" in msg_low or "iam" in msg_low:
                     break
-        raise last_err
+                if attempt == 1:
+                    time.sleep(5)
+
+        print("[STAGE 7][IG] Falling back to rupload.facebook.com...", flush=True)
+        try:
+            return _publish_via_rupload(
+                target_mp4, caption, token, ig_user_id, thumb_offset_ms
+            )
+        except Exception as ru_err:
+            raise RuntimeError(
+                f"video_url failed ({url_err}) AND rupload failed ({ru_err})"
+            )
     finally:
         if tmp_ig_mp4 and os.path.isfile(tmp_ig_mp4):
             try:
