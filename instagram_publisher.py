@@ -431,6 +431,9 @@ def publish_reel(mp4_path, script, topic=None, thumb_offset_ms=2000):
                         "permission",
                         '"code":190',
                         '"code":10',
+                        '"code":200',
+                        "5258005",
+                        "api access blocked",
                     )
                 ):
                     raise
