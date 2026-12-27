@@ -397,8 +397,8 @@ def generate_validated_script(topic_packet, cfg, past_entries):
             "STANDALONE CURIOSITY ARC:\n"
             "- Beat 1 MUST be a 2-second conflict/paradox hook featuring a recognizable released character (NEVER a generic recap).\n"
             "- Decode 2 real, verifiable canon details from iconic scenes, then escalate into a gripping theory.\n"
-            "- Final beat (Beat 9 CTA) MUST be tagged `visual_mode: \"ai_scene\"` and say EXACTLY: "
-            "\"Drop your guess below and subscribe for the next breakdown!\""
+            "- Final beat (Beat 9) MUST be tagged `visual_mode: \"ai_scene\"` and end abruptly on ONE punchy "
+            "6-to-10 word debate question that loops smoothly back to Beat 1 (ZERO 'like', 'subscribe', or channel outro)."
         )
 
     base_prompt = f"""
@@ -448,7 +448,7 @@ NARRATION & VISUAL RULES (STRICT):
 
 Return STRICT JSON:
 {{
-  "title": "High-curiosity title under 58 chars that MUST include the movie or franchise name (e.g. Avengers Doomsday, Star Wars Starfighter, Dune, Godzilla) + 1 emoji ending in #Shorts",
+  "title": "High-curiosity hook-first title under 55 chars with movie/franchise name + at most 1 emoji (NO #Shorts tag, NO Part 1 or Part 2)",
   "description": "2-sentence curiosity summary + 'New Fans Assemble Network (F.A.N.) breakdowns drop daily at 6:16 PM & 1:13 AM IST 👀' + 'Images & metadata via TMDB.' + 4-5 targeted hashtags",
   "franchise": "{topic_packet['franchise']}",
   "tmdb_search_title": "{topic_packet.get('tmdb_fallback', topic_packet['upcoming_title'])}",
@@ -495,4 +495,10 @@ Return STRICT JSON:
     elif mode == "PART1_CLIFFHANGER":
         script["title"] = _tag_part_title(script.get("title", ""), "Part 1")
 
+    if mode == 'STANDALONE':
+        try:
+            from shorts_growth_filters import clean_short_title
+            script['title'] = clean_short_title(script.get('title', ''))
+        except Exception:
+            pass
     return script

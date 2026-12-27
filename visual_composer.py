@@ -1147,7 +1147,16 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
         print("[CF FLUX ERR] Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN", flush=True)
         return None
 
-    full_prompt = _enhance_cinematic_ai_prompt(prompt_text, state=state)
+    try:
+        from shorts_growth_filters import build_bible_flux_prompt
+        _f_hint = str((state or {}).get('franchise') or (state or {}).get('fallback_entity') or '')
+        _clean_base = re.sub(
+            r'\b(robert downey jr\.?|robert downey junior|rdj|chris evans|benedict cumberbatch|tom holland|hugh jackman|timothee chalamet|daniel radcliffe)\b',
+            '', _sanitize_flux_prompt(prompt_text), flags=re.IGNORECASE
+        ).strip()
+        full_prompt = build_bible_flux_prompt(_clean_base, franchise_hint=_f_hint)
+    except Exception:
+        full_prompt = _enhance_cinematic_ai_prompt(prompt_text, state=state)
     safe_retry_core = re.sub(
         r"\b(blood|dead|kill|corpse|biological|flesh|weapon|sacrifice|corrupt\w*|prisoner|victim\w*|trapping|shatter\w*|curse|infection|actor|robert downey jr\.?|rdj|chris evans|tom holland|hugh jackman)\b",
         "cosmic energy",
@@ -1155,10 +1164,10 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
         flags=re.IGNORECASE,
     )
     safe_retry_prompt = (
-        f"Single unified full-bleed theatrical sci-fi movie still: {safe_retry_core}. "
-        f"Ultra-detailed weathered metallic armor, intricate costume fabric weave, glowing cosmic energy sparks, "
-        f"rich layered atmospheric background, dramatic volumetric rim lighting, f/1.4 shallow bokeh, "
-        f"shot on IMAX 65mm cinema lens, crisp 35mm film grain, strictly NO text, NO letters, NO words."
+        f"Single unified full-bleed theatrical cinema still: {safe_retry_core}. "
+        f"Authentic costume textures, glowing atmospheric lighting, rich layered background, "
+        f"dramatic volumetric rim lighting, f/1.4 shallow bokeh, shot on IMAX 65mm cinema lens, "
+        f"crisp 35mm film grain, vertical 9:16 composition, pure wordless visual frame, blank unlabelled surfaces."
     )
     headers = {"Authorization": f"Bearer {cf_tok}"}
 
@@ -3499,7 +3508,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
 
     # Marvel-exclusive Steve Rogers "Fans... Assemble..." stinger right after the CTA beat
     stinger_info = script.get("_marvel_stinger") or {}
-    if script.get("_is_marvel") and float(stinger_info.get("dur") or 0.0) > 0.4:
+    if os.getenv("ENABLE_MARVEL_STINGER", "OFF").strip().upper() == "ON" and script.get("_is_marvel") and float(stinger_info.get("dur") or 0.0) > 0.4:
         stinger_mp4 = os.path.join(work_dir, "seg_marvel_stinger.mp4")
         _render_marvel_stinger_segment(
             work_dir, float(stinger_info["dur"]), float(stinger_info.get("split_s") or 1.0), state, stinger_mp4

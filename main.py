@@ -86,17 +86,13 @@ def run_pipeline():
                 txt = re.sub(r"\?{2,}", "?", re.sub(r"!{2,}", "!", txt))
                 b["narration"] = txt
 
-        # Guarantee closing CTA invites viewers to subscribe to Fans Assemble Network
-        last_nar = beats[-1].get("narration", "")
-        if "fans assemble" not in last_nar.lower():
-            if re.search(r"\bsubscribe\b", last_nar, flags=re.IGNORECASE):
-                beats[-1]["narration"] = re.sub(
-                    r"\bsubscribe\b(?!\s+to\s+fans\s+assemble)",
-                    "subscribe to Fans Assemble Network",
-                    last_nar, count=1, flags=re.IGNORECASE,
-                )
-            else:
-                beats[-1]["narration"] = f"{last_nar.rstrip('.!?')}! Hit like, comment your guess, and subscribe to Fans Assemble Network!"
+        # Keep final beat punchy & loopable (no forced subscribe tail); clean Short title
+        try:
+            from shorts_growth_filters import clean_short_title
+            if script.get("title"):
+                script["title"] = clean_short_title(script["title"])
+        except Exception:
+            pass
 
         universe_slug = detect_universe_slug(
             topic.get("franchise", ""),

@@ -626,9 +626,11 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, fran
         fresh_marvel = [m for m in MARVEL_PRIORITY_POOL if not is_duplicate_topic(f"{m[1]} {m[4]}", "", recent_20, past_urls)]
         fran, up_title, rel_date, tmdb_fb, angle, canon_facts = random.choice(fresh_marvel or MARVEL_PRIORITY_POOL)
     else:
+        from shorts_growth_filters import match_active_franchise
         non_marvel_cal = [
             c for c in calendar_items
             if not is_marvel_franchise(f"{c.get('franchise', '')} {c.get('title', '')}")
+            and match_active_franchise(f"{c.get('franchise', '')} {c.get('title', '')}") is not None
         ]
         now_wave = [c for c in non_marvel_cal if "now" in c.get("launch_window", "").lower()]
         pool = now_wave if now_wave else non_marvel_cal
@@ -644,8 +646,12 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, fran
             angle = (u_match or {}).get("theory_angle", "Hidden scene clues, canon lore details, and grounded theories")
             canon_facts = _lookup_canon_facts(fran, up_title)
         else:
-            fresh_non_marvel = [
+            active_fb_pool = [
                 nm for nm in NON_MARVEL_FALLBACK_POOL
+                if match_active_franchise(f"{nm[0]} {nm[1]}") is not None
+            ] or NON_MARVEL_FALLBACK_POOL
+            fresh_non_marvel = [
+                nm for nm in active_fb_pool
                 if not is_duplicate_topic(nm[4], "", recent_20, past_urls)
             ]
             fran, up_title, rel_date, tmdb_fb, angle, canon_facts = random.choice(fresh_non_marvel or NON_MARVEL_FALLBACK_POOL)
@@ -657,8 +663,11 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, fran
     for name, feed_url in TRADE_RSS_FEEDS:
         trade_items.extend(_fetch_rss_items(name, feed_url, limit=6))
 
+    from shorts_growth_filters import match_active_franchise as _match_active_rss
     fresh_clues = []
     for cand in (gnews_items + reddit_items + trade_items):
+        if not _match_active_rss(cand.get('title', '')):
+            continue
         if is_duplicate_topic(f"{cand['title']} {cand.get('summary', '')}", cand.get("link", ""), past_entries, past_urls):
             continue
         if any(tok in f"{cand['title']} {cand.get('summary', '')}".lower() for tok in _extract_keywords(f"{fran} {up_title}")):
