@@ -76,10 +76,16 @@ def _validate_script_quality(script):
         return False, "Narration contains spoken header label like 'Speculation:' or 'Theory:' — speak naturally instead"
 
     last_line = narration_lines[-1].lower()
-    if not any(k in last_line for k in ("like", "subscribe", "comment", "guess", "verdict")):
-        return False, "Final beat missing Like/Comment/Subscribe CTA"
+    if re.search(r"\b(like,\s*comment|hit\s+like|subscribe\s+to)\b", last_line):
+        return False, "Final beat must NOT contain a Like/Comment/Subscribe CTA — end abruptly on a punchy debate question"
+    if "?" not in " ".join(narration_lines[-2:]):
+        return False, "Final beat missing a sharp debate question hook"
+    if re.search(r"\bearth[-\s]?(\d+)\b[^.!?]{0,45}\bnot\s+earth[-\s]?\1\b", full_text):
+        return False, "Contradictory duplicate Earth number (e.g. Earth 616, not Earth 616)"
+    if re.search(r"\bfans\s+(?:argue|debate|theorize|wonder)\b", full_text):
+        return False, "Remove meta-filler like 'fans argue' — stay 100% inside the story"
 
-    if re.search(r"(?:secret wars|doomsday|brand new day|dune\s*part\s*three|batman\s*part\s*ii)[^.!?]{0,35}(?:post[-\s]?credit|mid[-\s]?credit|episode\s*1)", full_text):
+    if re.search(r"(?:secret wars|batman\s*part\s*ii)[^.!?]{0,35}(?:post[-\s]?credit|mid[-\s]?credit|episode\s*1)", full_text):
         return False, "Hallucinated post-credit or aired scene for an unreleased project"
 
     dangling_re = re.compile(r"\b(?:but\s+someone|a|an|the|and|but|or|with|from|into|of|to|for|that|which|whose)[.?!]*$", re.IGNORECASE)
@@ -142,8 +148,10 @@ def _score_script_candidate(script):
     tail_low = " ".join(narrs[-2:]).lower()
     if "?" in " ".join(narrs[-2:]):
         score += 20
-    if any(k in narrs[-1].lower() for k in ("like", "subscribe", "comment", "guess", "verdict")):
+    if "?" in narrs[-1]:
         score += 30
+    if re.search(r"\b(subscribe|like,\s*comment|hit\s+like)\b", narrs[-1].lower()):
+        score -= 40
     return score
 
 
@@ -203,7 +211,7 @@ def _call_groq_70b_json(prompt, temperature=0.70):
                 "model": g_model,
                 "response_format": {"type": "json_object"},
                 "messages": [
-                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. HIGH-RETENTION FAN-THEORY, SYNC & VISUAL RULES (v18.7 — ALL CINEMATIC UNIVERSES): 1) Write 10-12 beats totaling 118-136 words (52-58 seconds runtime, strictly under 60s). ONE concrete visual point per beat so the image switches at the exact moment narration moves to the next point. 2) UNIVERSAL 4-ACT FAN STORY STRUCTURE (Marvel, Harry Potter, MonsterVerse, Dune, Star Wars, DC, GOT, Jumanji, Stranger Things, etc.): - Beat 0 (0-4s Visual-Aligned Hook): Open with a sharp curiosity question or bold lore contradiction naming the iconic hero/villain/monster in the first 6 words so the opening real movie frame matches the spoken words 100% AND hooks fans scrolling Shorts. NEVER start with 'Everyone missed' or 'Most fans missed'. Never write 'Doctor Doomsday'. - Beats 1-4 (Real Canon Proof): Cite 2-3 REAL, specific in-universe details fans recognize (named artifacts, scenes, spells, post-credit moments, comic/book lore, character quotes). - Beats 5-8 (Mind-Blowing Twist & Stakes): Deliver ONE concrete, surprising theory connecting those canon clues to the upcoming movie/series. STRICTLY FORBIDDEN: generic PR/marketing filler ('showrunners promised', 'expanded runtime', 'minor book mentions', 'complete reinvention', 'television formula', 'ultimate crossover'). Tell an actual in-universe story! - Beats 9-11 (2-Sided Fan Debate + CTA): Pose a sharp two-sided lore question fans will want to argue over in the comments (e.g. 'Is X actually saving Y or secretly trapping them?'), then close with a punchy Like, Comment, and Subscribe to Fans Assemble Network CTA. 3) ZERO AI HUMANS RULE: Set visual_mode='real_scene' on Beat 0 (MUST match Beat 0's named recognizable character/cast!) AND on EVERY beat showing unmasked human characters. 4) Use visual_mode='ai_scene' ONLY on 3-4 beats depicting unmistakable NON-HUMAN subjects: iconic movie props/artifacts, dimensional portals, unfilmed giant monsters (SpaceGodzilla, Sandworm, Dragon) — ALWAYS use visual_mode='real_scene' for released Godzilla and Kong movie scenes (max 3 ai_scene beats total on MonsterVerse), fully masked icons (Doctor Doom steel mask, Spider-Man mask, Batman cowl), or atmospheric empty movie locations. 5) On EVERY ai_scene beat, write a richly detailed 45-65 word theatrical live-action film-still 'ai_scene_prompt' specifying: exact subject appearance & weathered costume materials, concrete physical action & iconic prop/weapon/energy, layered foreground & background environment (NEVER plain black voids or medieval fantasy clichés), dramatic practical lighting & atmospheric particles, and cinema lens/angle. Return ONLY valid JSON."},
+                    {"role": "system", "content": "You are an elite viral YouTube Shorts movie-breakdown writer. Write sharp, conversational storytelling with concrete canon details—never generic trailer cliches. HIGH-RETENTION FAN-THEORY, SYNC & VISUAL RULES (v18.7 — ALL CINEMATIC UNIVERSES): 1) Write 8-9 beats totaling 82-104 words (35-44 seconds runtime for maximum Shorts loop retention). ONE concrete visual point per beat so the image switches at the exact moment narration moves to the next point. 2) UNIVERSAL 4-ACT FAN STORY STRUCTURE (Marvel, Harry Potter, MonsterVerse, Dune, Star Wars, DC, GOT, Jumanji, Stranger Things, etc.): - Beat 0 (0-4s Visual-Aligned Hook): Open with a sharp curiosity question or bold lore contradiction naming the iconic hero/villain/monster in the first 6 words so the opening real movie frame matches the spoken words 100% AND hooks fans scrolling Shorts. NEVER start with 'Everyone missed' or 'Most fans missed'. Never write 'Doctor Doomsday'. - Beats 1-4 (Real Canon Proof): Cite 2-3 REAL, specific in-universe details fans recognize (named artifacts, scenes, spells, post-credit moments, comic/book lore, character quotes). - Beats 5-8 (Mind-Blowing Twist & Stakes): Deliver ONE concrete, surprising theory connecting those canon clues to the upcoming movie/series. STRICTLY FORBIDDEN: generic PR/marketing filler ('showrunners promised', 'expanded runtime', 'minor book mentions', 'complete reinvention', 'television formula', 'ultimate crossover'). Tell an actual in-universe story! - Final Beat (Loopable 2-Sided Question): End abruptly on ONE punchy 6-to-10 word two-sided lore question that loops straight back to Beat 0 (e.g. 'Did the rings save us or doom us from the start?'). ZERO 'like', 'comment', 'subscribe', or channel outro. NEVER write meta-filler like 'Fans argue'. 3) ZERO AI HUMANS RULE: Set visual_mode='real_scene' on Beat 0 (MUST match Beat 0's named recognizable character/cast!) AND on EVERY beat showing unmasked human characters. 4) Use visual_mode='ai_scene' ONLY on 3-4 beats depicting unmistakable NON-HUMAN subjects: iconic movie props/artifacts, dimensional portals, unfilmed giant monsters (SpaceGodzilla, Sandworm, Dragon) — ALWAYS use visual_mode='real_scene' for released Godzilla and Kong movie scenes (max 3 ai_scene beats total on MonsterVerse), fully masked icons (Doctor Doom steel mask, Spider-Man mask, Batman cowl), or atmospheric empty movie locations. 5) On EVERY ai_scene beat, write a richly detailed 45-65 word theatrical live-action film-still 'ai_scene_prompt' specifying: exact subject appearance & weathered costume materials, concrete physical action & iconic prop/weapon/energy, layered foreground & background environment (NEVER plain black voids or medieval fantasy clichés), dramatic practical lighting & atmospheric particles, and cinema lens/angle. Return ONLY valid JSON."},
                     {"role": "user", "content": prompt},
                 ],
                 "temperature": temperature,
@@ -283,7 +291,7 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
                 print(f"[SCRIPT] Passed quality gate via Gemini {model_id}", flush=True)
                 return parsed
             print(f"[SCRIPT RETRY] Gemini {model_id} failed gate ({reason}); retrying...", flush=True)
-            fix_prompt = prompt + f"\n\nFIX REQUIRED: Your draft was rejected because: {reason}. Return ALL 11-12 beats (strictly 10-13) (122-142 total words) ending with the exact CTA beat!"
+            fix_prompt = prompt + f"\n\nFIX REQUIRED: Your draft was rejected because: {reason}. Return 8-9 crisp beats (82-104 total words, 36-44s) ending abruptly on ONE punchy debate question (ZERO like/subscribe CTA)!"
             parsed2 = _call_gemini_rest_json(model_id, fix_prompt, temperature=min(0.85, temperature + 0.1))
             _track(parsed2)
             ok2, reason2 = _validate_script_quality(parsed2)
@@ -307,7 +315,7 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
                 print("[SCRIPT] Passed quality gate via Groq", flush=True)
                 return parsed
             print(f"[SCRIPT GROQ RETRY] Failed gate ({reason}); rewriting...", flush=True)
-            fix_prompt = prompt + f"\n\nFIX REQUIRED: {reason}. You MUST output 11-12 complete beats (122-142 total words) ending with the exact CTA beat!"
+            fix_prompt = prompt + f"\n\nFIX REQUIRED: {reason}. You MUST output 8-9 complete beats (82-104 total words, 36-44s) ending abruptly on ONE punchy debate question (ZERO like/subscribe CTA)!"
             parsed2 = _call_groq_70b_json(fix_prompt, temperature=0.75)
             _track(parsed2)
             ok2, reason2 = _validate_script_quality(parsed2)
@@ -326,7 +334,7 @@ def _call_llm_with_quality_gate(prompt, temperature=0.70):
             print("[SCRIPT] Passed quality gate via Cloudflare", flush=True)
             return parsed
         print(f"[SCRIPT CF RETRY] Llama 70B failed gate ({reason}); rewriting...", flush=True)
-        fix_prompt = prompt + f"\n\nCRITICAL REWRITE REQUIRED: {reason}. Write ALL 11-12 beats (strictly 10-13) (122-142 total words) ending with the exact CTA beat!"
+        fix_prompt = prompt + f"\n\nCRITICAL REWRITE REQUIRED: {reason}. Write 8-9 crisp beats (82-104 total words, 36-44s) ending abruptly on ONE punchy debate question (ZERO like/subscribe CTA)!"
         parsed2 = _call_cloudflare_70b_json(fix_prompt, temperature=0.78)
         _track(parsed2)
         ok2, reason2 = _validate_script_quality(parsed2)
@@ -437,7 +445,8 @@ NARRATION & VISUAL RULES (STRICT):
    - NEVER invent fake relics (Doctor Doom does NOT wear a medieval crown or beard — he wears a riveted silver metallic mask and emerald hooded cloak).
 3. 50/50 REAL MOVIE STILLS + PHOTOREALISTIC LIVE-ACTION AI FRAMES:
    - Tag **4-5 beats** (ALWAYS including Beat 1!) as `visual_mode: "real_scene"` whenever referencing iconic ALREADY RELEASED movie/TV characters (Sentry/Bob Reynolds, Loki, Tony Stark, Doctor Strange, Spider-Man, Wolverine, Godzilla, Kong, Paul Atreides, Batman).
-   - Tag **4-5 beats** (ALWAYS including unfilmed Doctor Doom / SpaceGodzilla / Void-corruption scenes and Beat 9 CTA) as `visual_mode: "ai_scene"`.
+   - Tag **3-4 beats** (ONLY unfilmed Doctor Doom / SpaceGodzilla / cosmic artifacts / portals — NEVER unmasked released humans like Wong, Shang-Chi, Kamala Khan, or Carol Danvers, which MUST be `visual_mode: "real_scene"`) as `visual_mode: "ai_scene"`.
+   - NEVER write meta-filler like "Fans argue" or repeat the same Earth number in a contrast ("Earth 616, not Earth 616").
    - For EVERY `"real_scene"` beat, set `beat_tmdb_title` strictly to the ALREADY RELEASED movie/TV title matching that beat (e.g. `"Thunderbolts*"`, `"Loki"`, `"Avengers: Endgame"`, `"Doctor Strange in the Multiverse of Madness"`, `"Godzilla x Kong: The New Empire"`, `"Dune: Part Two"`).
    - In `expected_subject`, name the EXACT visible character and action in 3-6 words (e.g. `"Bob Reynolds Sentry glowing golden"`, `"Loki holding glowing green timelines"`, `"Doctor Strange casting emerald magic"`). On every beat (especially Beat 1), `expected_subject` MUST name the exact primary character mentioned in that beat's `narration` (never substitute Mystique, Ms. Marvel, or Captain Marvel when `narration` is about Beast).
    - NO LITERAL PUNS OR TEXT PROPS IN `ai_scene_prompt`: Never put vials, bottles, screens, signs, books, runes, or text graphics in `ai_scene_prompt`. Describe authentic IMAX live-action cinema frames.
@@ -448,7 +457,7 @@ NARRATION & VISUAL RULES (STRICT):
 
 Return STRICT JSON:
 {{
-  "title": "High-curiosity hook-first title under 55 chars with movie/franchise name + at most 1 emoji (NO #Shorts tag, NO Part 1 or Part 2)",
+  "title": "Natural, readable 5-8 word curiosity hook under 55 chars (e.g. 'Shang-Chi\'s Rings Summoned Doctor Doom? 🌀' — NEVER choppy keyword salad, NO #Shorts, NO Part 1/2)",
   "description": "2-sentence curiosity summary + 'New Fans Assemble Network (F.A.N.) breakdowns drop daily at 6:16 PM & 1:13 AM IST 👀' + 'Images & metadata via TMDB.' + 4-5 targeted hashtags",
   "franchise": "{topic_packet['franchise']}",
   "tmdb_search_title": "{topic_packet.get('tmdb_fallback', topic_packet['upcoming_title'])}",

@@ -1163,12 +1163,17 @@ def _call_cf_flux_v18_1(prompt_text, out_jpg, state=None, force_flux1=False):
         _sanitize_flux_prompt(prompt_text),
         flags=re.IGNORECASE,
     )
-    safe_retry_prompt = (
-        f"Single unified full-bleed theatrical cinema still: {safe_retry_core}. "
-        f"Authentic costume textures, glowing atmospheric lighting, rich layered background, "
-        f"dramatic volumetric rim lighting, f/1.4 shallow bokeh, shot on IMAX 65mm cinema lens, "
-        f"crisp 35mm film grain, vertical 9:16 composition, pure wordless visual frame, blank unlabelled surfaces."
-    )
+    try:
+        from shorts_growth_filters import build_bible_flux_prompt
+        _r_hint = str((state or {}).get("franchise") or (state or {}).get("fallback_entity") or "")
+        safe_retry_prompt = build_bible_flux_prompt(safe_retry_core, franchise_hint=_r_hint)
+    except Exception:
+        safe_retry_prompt = (
+            f"Single unified full-bleed theatrical cinema still: {safe_retry_core}. "
+            f"Authentic costume textures, glowing atmospheric lighting, rich layered background, "
+            f"dramatic volumetric rim lighting, f/1.4 shallow bokeh, shot on IMAX 65mm cinema lens, "
+            f"crisp 35mm film grain, vertical 9:16 composition, pure wordless visual frame, blank unlabelled surfaces."
+        )
     headers = {"Authorization": f"Bearer {cf_tok}"}
 
     def _save_cf_resp(resp):
@@ -3478,8 +3483,8 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
             curr = "clogo"
             next_in += 1
 
-        # Universe-themed Like + Comment + Subscribe (F.A.N.) animations on final CTA beat
-        if idx == last_idx:
+        # Universe-themed Like + Comment + Subscribe animations (disabled by default for clean looping)
+        if idx == last_idx and os.getenv("ENABLE_CTA_OVERLAY", "OFF").strip().upper() == "ON":
             scrim_png = os.path.join(work_dir, "cta_scrim.png")
             _render_cta_bottom_scrim(scrim_png)
             like_pat, comm_pat, sub_pat, cta_fps = _render_cta_overlays(
@@ -3521,28 +3526,29 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
             vf.write(f"file '{sp}'\n")
 
     sfx_ok = False
-    try:
-        like_wav, comm_wav, sub_wav = _write_cta_sfx_wavs(work_dir)
-        cta_start = sum(beat_durs[:-1]) if len(beat_durs) > 1 else 0.0
-        last_dur = beat_durs[-1] if beat_durs else 3.0
-        like_ms = max(0, int(round((cta_start + last_dur * 0.17) * 1000)))
-        comm_ms = max(0, int(round((cta_start + last_dur * 0.45) * 1000)))
-        sub_ms = max(0, int(round((cta_start + last_dur * 0.76) * 1000)))
-        afc = (
-            f"[2:a]aformat=channel_layouts=stereo,volume=0.28,adelay={like_ms}|{like_ms}[s1];"
-            f"[3:a]aformat=channel_layouts=stereo,volume=0.28,adelay={comm_ms}|{comm_ms}[s2];"
-            f"[4:a]aformat=channel_layouts=stereo,volume=0.26,adelay={sub_ms}|{sub_ms}[s3];"
-            f"[1:a][s1][s2][s3]amix=inputs=4:duration=first:dropout_transition=0:normalize=0[aout]"
-        )
-        subprocess.run([
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
-            "-i", mixed_m4a, "-i", like_wav, "-i", comm_wav, "-i", sub_wav,
-            "-filter_complex", afc, "-map", "0:v", "-map", "[aout]",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_mp4
-        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        sfx_ok = True
-    except Exception as e:
-        print(f"[CTA SFX FALLBACK] Using original audio track: {e}", flush=True)
+    if os.getenv("ENABLE_CTA_OVERLAY", "OFF").strip().upper() == "ON":
+        try:
+            like_wav, comm_wav, sub_wav = _write_cta_sfx_wavs(work_dir)
+            cta_start = sum(beat_durs[:-1]) if len(beat_durs) > 1 else 0.0
+            last_dur = beat_durs[-1] if beat_durs else 3.0
+            like_ms = max(0, int(round((cta_start + last_dur * 0.17) * 1000)))
+            comm_ms = max(0, int(round((cta_start + last_dur * 0.45) * 1000)))
+            sub_ms = max(0, int(round((cta_start + last_dur * 0.76) * 1000)))
+            afc = (
+                f"[2:a]aformat=channel_layouts=stereo,volume=0.28,adelay={like_ms}|{like_ms}[s1];"
+                f"[3:a]aformat=channel_layouts=stereo,volume=0.28,adelay={comm_ms}|{comm_ms}[s2];"
+                f"[4:a]aformat=channel_layouts=stereo,volume=0.26,adelay={sub_ms}|{sub_ms}[s3];"
+                f"[1:a][s1][s2][s3]amix=inputs=4:duration=first:dropout_transition=0:normalize=0[aout]"
+            )
+            subprocess.run([
+                "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
+                "-i", mixed_m4a, "-i", like_wav, "-i", comm_wav, "-i", sub_wav,
+                "-filter_complex", afc, "-map", "0:v", "-map", "[aout]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_mp4
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            sfx_ok = True
+        except Exception as e:
+            print(f"[CTA SFX FALLBACK] Using original audio track: {e}", flush=True)
 
     if not sfx_ok:
         subprocess.run([

@@ -86,9 +86,11 @@ def run_pipeline():
                 txt = re.sub(r"\?{2,}", "?", re.sub(r"!{2,}", "!", txt))
                 b["narration"] = txt
 
-        # Keep final beat punchy & loopable (no forced subscribe tail); clean Short title
+        # Keep final beat punchy & loopable (strip any stray subscribe beat); clean Short title
         try:
-            from shorts_growth_filters import clean_short_title
+            from shorts_growth_filters import clean_short_title, strip_subscribe_tail
+            beats[:] = strip_subscribe_tail(beats)
+            script["beats"] = beats
             if script.get("title"):
                 script["title"] = clean_short_title(script["title"])
         except Exception:
