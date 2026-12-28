@@ -77,7 +77,7 @@ def build_reel_caption(script, topic=None):
     if summary and summary.lower() != title.lower():
         parts.append(summary)
     parts.append(
-        "👇 Drop your theory below & follow @fansassemblenetwork "
+        "👇 Drop your theory below & follow @fans.assemble.network "
         "for daily movie breakdowns!"
     )
     parts.append(" ".join(tags[:8]))
@@ -85,7 +85,7 @@ def build_reel_caption(script, topic=None):
 
 
 def check_ig_health():
-    """Read-only check of @fansassemblenetwork identity and Reels quota."""
+    """Read-only check of @fans.assemble.network identity and Reels quota."""
     token, ig_user_id = _get_ig_config()
     if not token or not ig_user_id:
         return {
