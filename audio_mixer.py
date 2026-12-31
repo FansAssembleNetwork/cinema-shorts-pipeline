@@ -476,6 +476,21 @@ def build_audio_track(beats, cfg, music_theme, music_query, work_dir, universe_s
         music_query, music_theme, music_mode, work_dir, universe_slug=universe_slug
     )
 
+    def _synth_line_fast(text, voice_id, pause_ms, raw_p, trim_p):
+        _synth_line(text, voice_id, pause_ms, raw_p, trim_p)
+        fast_p = trim_p + ".fast.wav"
+        try:
+            subprocess.run([
+                "ffmpeg", "-y", "-i", trim_p,
+                "-af", "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-45dB,atempo=1.12",
+                "-ar", "44100", "-ac", "2", fast_p,
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            os.replace(fast_p, trim_p)
+        except Exception:
+            if os.path.exists(fast_p):
+                os.remove(fast_p)
+        return get_duration(trim_p)
+
     beat_wavs, beat_durs = [None] * len(beats), [0.0] * len(beats)
     with ThreadPoolExecutor(max_workers=6) as ex:
         futs = {}
@@ -484,7 +499,7 @@ def build_audio_track(beats, cfg, music_theme, music_query, work_dir, universe_s
             raw_p = os.path.join(work_dir, f"tts_{idx}.mp3")
             trim_p = os.path.join(work_dir, f"trim_{idx}.wav")
             beat_wavs[idx] = trim_p
-            futs[ex.submit(_synth_line, b["narration"], voice, int(b.get("pause_after_ms") or 55), raw_p, trim_p)] = idx
+            futs[ex.submit(_synth_line_fast, b["narration"], voice, (0 if idx == len(beats) - 1 else min(40, int(b.get("pause_after_ms") or 40))), raw_p, trim_p)] = idx
         for f in as_completed(futs):
             beat_durs[futs[f]] = f.result()
 

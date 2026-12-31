@@ -3354,8 +3354,8 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
     beats = script.get("beats", [])
     last_idx = len(beats) - 1
 
-    if beats and _is_human_character_beat(beats[0], idx=0):
-        beats[0]["visual_mode"] = "real_scene"  # Beat 0 hook: real cast frame when main cast exists on TMDB
+    if beats:
+        beats[0]["visual_mode"] = "real_scene"  # Beat 0 hook ALWAYS locked to real TMDB/Wiki still first
 
     min_ai = min(3, max(2, math.ceil(len(beats) * 0.25)))
     ai_indices = [i for i, b in enumerate(beats) if i > 0 and (b.get("visual_mode") or "").lower() == "ai_scene" and not _is_human_character_beat(b, idx=i)]
@@ -3397,7 +3397,7 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
         "auto_clips_left": 5,
         "vision_blocked": False,
         "cf_blocked": False,
-        "hook_ai_left": 1,
+        "hook_ai_left": 0,
         "body_ai_left": reserved_body,
         "spare_ai_left": spare_body,
         "outro_ai_left": 1,
@@ -3484,23 +3484,34 @@ def compose_final_video(script, beat_durs, mixed_m4a, work_dir, final_mp4, past_
             next_in += 1
 
         # Universe-themed Like + Comment + Subscribe animations (disabled by default for clean looping)
-        if idx == last_idx and os.getenv("ENABLE_CTA_OVERLAY", "OFF").strip().upper() == "ON":
-            scrim_png = os.path.join(work_dir, "cta_scrim.png")
-            _render_cta_bottom_scrim(scrim_png)
+        _cta_mode = os.getenv("ENABLE_CTA_OVERLAY", "PILLS").strip().upper()
+        if idx == last_idx and _cta_mode in ("ON", "PILLS"):
             like_pat, comm_pat, sub_pat, cta_fps = _render_cta_overlays(
                 work_dir, dur, cta_fps=20, universe_slug=universe_slug
             )
-            inputs.extend([
-                "-loop", "1", "-t", f"{dur:.3f}", "-i", scrim_png,
-                "-framerate", str(cta_fps), "-i", like_pat,
-                "-framerate", str(cta_fps), "-i", comm_pat,
-                "-framerate", str(cta_fps), "-i", sub_pat,
-            ])
-            fc.append(f"[{curr}][{next_in}:v]overlay=0:0[cs]")
-            fc.append(f"[cs][{next_in + 1}:v]overlay=575:875:eof_action=pass[ct1]")
-            fc.append(f"[ct1][{next_in + 2}:v]overlay=505:1055:eof_action=pass[ct2]")
-            fc.append(f"[ct2][{next_in + 3}:v]overlay=170:1295:eof_action=pass[ct3]")
-            curr = "ct3"
+            if _cta_mode == "ON":
+                scrim_png = os.path.join(work_dir, "cta_scrim.png")
+                _render_cta_bottom_scrim(scrim_png)
+                inputs.extend([
+                    "-loop", "1", "-t", f"{dur:.3f}", "-i", scrim_png,
+                    "-framerate", str(cta_fps), "-i", like_pat,
+                    "-framerate", str(cta_fps), "-i", comm_pat,
+                    "-framerate", str(cta_fps), "-i", sub_pat,
+                ])
+                fc.append(f"[{curr}][{next_in}:v]overlay=0:0[cs]")
+                fc.append(f"[cs][{next_in + 1}:v]overlay=575:875:eof_action=pass[ct1]")
+                fc.append(f"[ct1][{next_in + 2}:v]overlay=505:1055:eof_action=pass[ct2]")
+                fc.append(f"[ct2][{next_in + 3}:v]overlay=170:1295:eof_action=pass[ct3]")
+                curr = "ct3"
+            else:
+                # Silent LIKE + COMMENT pills only (no scrim, no Subscribe banner, clean loop)
+                inputs.extend([
+                    "-framerate", str(cta_fps), "-i", like_pat,
+                    "-framerate", str(cta_fps), "-i", comm_pat,
+                ])
+                fc.append(f"[{curr}][{next_in}:v]overlay=575:875:eof_action=pass[ct1]")
+                fc.append(f"[ct1][{next_in + 1}:v]overlay=505:1055:eof_action=pass[ct2]")
+                curr = "ct2"
 
         fc.append(f"[{curr}]format=yuv420p[vout]")
         subprocess.run([

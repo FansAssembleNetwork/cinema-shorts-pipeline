@@ -468,23 +468,39 @@ def is_duplicate_topic(candidate_text, link, past_entries, past_urls):
     clean_u = (link or "").split("?")[0].lower().rstrip("/")
     if clean_u and clean_u in past_urls:
         return True
-    cand_low = (candidate_text or "").lower()
-    cand_kw = _extract_keywords(candidate_text)
+    def _norm(s):
+        return re.sub(r"[\u2010-\u2015\u2212]+", "-", (s or "").lower())
+    cand_low = _norm(candidate_text)
+    cand_kw = _extract_keywords(cand_low)
     if len(cand_kw) < 2:
         return False
-    cand_chars = {e for e in _COOLDOWN_ENTITIES if re.search(rf"\b{re.escape(e)}\b", cand_low)}
-    recent_window = past_entries[-14:]
+    extra_ents = {
+        "shang-chi", "ten rings", "quantum bands", "kamala", "kade", "red lightsaber", "red saber",
+        "paul atreides", "golden path", "water of life", "sandworm", "loki", "multiverse tree",
+        "sentry", "void", "monica", "reed", "fantastic four", "logan", "anchor being",
+        "void century", "poneglyph", "chaos emerald", "metal sonic", "amy rose", "robotnik",
+        "horcrux", "flamel", "peeves", "mortis", "ahsoka", "baylan", "destoroyah", "spacegodzilla",
+        "ghidorah", "nomad", "red hulk", "savage land", "symbiote", "venom", "clea", "sinister",
+        "apocalypse", "blackfyre", "brainiac", "prowler", "miles morales", "earth 616", "doom",
+    }
+    all_ents = set(_COOLDOWN_ENTITIES) | extra_ents
+    cand_chars = {e for e in all_ents if re.search(rf"\b{re.escape(e)}\b", cand_low)}
+    recent_7d = past_entries[-14:]   # 7 days at 2 Shorts/day
+    recent_14d = past_entries[-28:]  # 14 days at 2 Shorts/day
     for past in past_entries:
-        p_low = (past or "").lower()
-        p_kw = _extract_keywords(past)
+        p_low = _norm(past)
+        p_kw = _extract_keywords(p_low)
         if len(p_kw) >= 2:
             shared = cand_kw & p_kw
-            if len(shared) >= 3 or (len(shared) / float(min(len(cand_kw), len(p_kw)))) >= 0.36:
+            if len(shared) >= 3 or (len(shared) / float(min(len(cand_kw), len(p_kw)))) >= 0.34:
                 return True
-        # 14-entry cooldown on repeating the exact same hero/villain focus (e.g. Sentry+Void back-to-back)
-        if past in recent_window and cand_chars:
-            p_chars = {e for e in _COOLDOWN_ENTITIES if re.search(rf"\b{re.escape(e)}\b", p_low)}
-            if len(cand_chars & p_chars) >= 1 and ("doom" in cand_low and "doom" in p_low):
+        if cand_chars and past in recent_14d:
+            p_chars = {e for e in all_ents if re.search(rf"\b{re.escape(e)}\b", p_low)}
+            overlap = cand_chars & p_chars
+            specific_overlap = overlap - {"doom", "earth 616"}
+            if past in recent_7d and len(specific_overlap) >= 1:
+                return True
+            if len(overlap) >= 2:
                 return True
     return False
 

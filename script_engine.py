@@ -58,15 +58,15 @@ def _validate_script_quality(script):
     if not isinstance(script, dict):
         return False, "Output is not a JSON object"
     beats = script.get("beats") or []
-    if len(beats) < 8 or len(beats) > 10:
-        return False, f"Got {len(beats)} beats (need 8-10 so Short runs a crisp ~38-46 seconds)"
+    if len(beats) < 7 or len(beats) > 8:
+        return False, f"Got {len(beats)} beats (need 7-8 so Short runs a tight ~26-33 seconds at 1.12x)"
 
     narration_lines = [(b.get("narration") or "").strip() for b in beats]
     full_text = " ".join(narration_lines).lower()
     total_words = sum(len(ln.split()) for ln in narration_lines)
 
-    if total_words < 76 or total_words > 122:
-        return False, f"Word count {total_words} out of range (need 86-110 words for a tight 38-46s viral Short)"
+    if total_words < 60 or total_words > 90:
+        return False, f"Word count {total_words} out of range (need 66-82 words for a tight 26-33s high-retention Short)"
 
     short_beats = sum(1 for ln in narration_lines[:-1] if len(ln.split()) < 6)
     if short_beats > 2:
@@ -403,10 +403,9 @@ def generate_validated_script(topic_packet, cfg, past_entries):
     else:
         ending_rule = (
             "STANDALONE CURIOSITY ARC:\n"
-            "- Beat 1 MUST be a 2-second conflict/paradox hook featuring a recognizable released character (NEVER a generic recap).\n"
-            "- Decode 2 real, verifiable canon details from iconic scenes, then escalate into a gripping theory.\n"
-            "- Final beat (Beat 9) MUST be tagged `visual_mode: \"ai_scene\"` and end abruptly on ONE punchy "
-            "6-to-10 word debate question that loops smoothly back to Beat 1 (ZERO 'like', 'subscribe', or channel outro)."
+            "- Beat 1 MUST be a bold, debatable 2-second hook challenging a popular fan assumption on a recognizable released character (e.g. 'Everyone thinks X — what if Y?' or a shocking canon twist; NEVER a flat recap).\n"
+            "- Beats 2-6: Decode 2 real, verifiable canon details from iconic scenes, then escalate into one sharp theory (explicitly framing unconfirmed predictions with 'What if...' rather than stating fake scenes as fact).\n"
+            "- Final beat (Beat 8) MUST be tagged `visual_mode: \"ai_scene\"` and end abruptly on ONE crisp 6-to-9 word A-vs-B debate question viewers can answer in 2 words (e.g. 'Was it Kang\'s signal or Doom\'s trap?') that loops straight back into Beat 1 (ZERO spoken 'like', 'comment', or 'subscribe')."
         )
 
     base_prompt = f"""
@@ -431,13 +430,13 @@ ANTI-REPEAT BAN LIST (DO NOT REPEAT THESE PAST SHORTS):
 {avoid_titles}
 
 NARRATION & VISUAL RULES (STRICT):
-1. EXACTLY 9 BEATS (Total **88 to 108 words** = crisp **38 to 46 seconds** for maximum Shorts retention!).
-   - Beats 1-8 MUST each be **10 to 15 natural, fluid, grammatically complete spoken English words** (NEVER drop articles like 'the', 'a', or 'his' to save words, NEVER write choppy fragments like 'mourns lost child' or 'destabilizing multiverse', and NEVER cut off an idiom early).
+1. EXACTLY 8 BEATS (Total **66 to 82 words** = crisp **26 to 33 seconds** at 1.12x pace for >100% Shorts completion & replays!).
+   - Beats 1-7 MUST each be **8 to 11 natural, fluid, grammatically complete spoken English words** (NEVER drop articles like 'the', 'a', or 'his' to save words, NEVER write choppy fragments like 'mourns lost child' or 'destabilizing multiverse', and NEVER cut off an idiom early).
    - NEVER write spoken bullet labels like "Speculation:", "Theory:", "Fact:", or "Twist:" — transition naturally ("Wait—what if...", "Here's the twist..."). Note: opening a Part 2 Short with "Part 2:" IS required when STORY MODE is PART2_RESOLUTION.
    - BANNED phrases: "this speculation suggests", "theories suggest", "remarkably", "beyond any repair", "hangs in the balance", "remains a mystery", "battle rages on", "recent re-releases", "closed the gauntlet".
    - AUTHENTIC FAN LORE & TTS-SAFE NUMBERS: Write universe numbers with a SPACE instead of a hyphen ("Earth 616", "Earth 10005" — NEVER write "Earth-10005" with a hyphen because TTS reads the hyphen as "minus"). Cite specific canon scenes, never vague meta talk.
    - Beat 1 MUST feature a recognizable ALREADY-RELEASED character or iconic film moment (`visual_mode: "real_scene"`) with immediate dramatic conflict in 2 seconds.
-   - OPEN & CLOSED LOOPS RETENTION CHAIN (0-3s CRITICAL): Beat 1 MUST open immediately with a shocking contradiction or mysterious claim that opens a burning 'Wait—how/why?' question in the first 3 seconds. Then EVERY beat from Beat 2 through Beat 7 MUST close the previous beat's question while immediately opening a bigger new question (Answer -> 'Wait, what?' -> Answer -> 'Wait, what?'), chaining one single mystery to a chilling payoff twist on Beat 8. NEVER list disconnected facts or jump randomly across unrelated characters.
+   - OPEN & CLOSED LOOPS RETENTION CHAIN (0-3s CRITICAL): Beat 1 MUST open immediately with a shocking contradiction or mysterious claim that opens a burning 'Wait—how/why?' question in the first 3 seconds. Then EVERY beat from Beat 2 through Beat 7 MUST close the previous beat's question while immediately opening a bigger new question (Answer -> 'Wait, what?' -> Answer -> 'Wait, what?'), chaining one single mystery to a chilling payoff twist on Beat 7. NEVER list disconnected facts or jump randomly across unrelated characters.
    - Always use `speaker: "NARRATOR"` for EVERY beat (single consistent narrator voice).
 2. STRICT CANON ACCURACY & NO FABRICATED RELICS:
    - Obey the VERIFIED CANON FACT SHEET word-for-word.
@@ -468,7 +467,7 @@ Return STRICT JSON:
   "beats": [
     {{
       "speaker": "NARRATOR",
-      "narration": "9 to 13 natural, curiosity-driven spoken words with concrete lore",
+      "narration": "8 to 11 natural, punchy spoken words with concrete lore",
       "visual_mode": "real_scene | ai_scene",
       "beat_tmdb_title": "Already-released movie or TV show title",
       "expected_subject": "3 to 6 word exact character and scene visible on screen",

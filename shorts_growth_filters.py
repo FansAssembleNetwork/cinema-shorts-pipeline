@@ -34,6 +34,15 @@ ACTIVE_FRANCHISE_KEYWORDS = {
         "dcu", "dc studios", "james gunn", "superman", "man of tomorrow",
         "the batman", "supergirl", "green lantern", "lanterns", "brainiac",
     ],
+    "sonic": [
+        "sonic", "sonic 4", "metal sonic", "amy rose", "robotnik", "shadow the hedgehog", "chaos emerald",
+    ],
+    "one_piece": [
+        "one piece", "the one piece", "luffy", "void century", "poneglyph", "joy boy", "imu", "straw hat",
+    ],
+    "got": [
+        "game of thrones", "westeros", "knight of the seven kingdoms", "targaryen", "blackfyre", "dunk and egg",
+    ],
 }
 
 
@@ -67,7 +76,7 @@ def build_bible_flux_prompt(
         return scene_prompt
     bible = json.loads(p.read_text(encoding="utf-8"))
     low_ctx = f"{franchise_hint} {scene_prompt}".lower().replace("_", " ").replace("-", " ")
-    scan_order = ["spider_verse", "harry_potter", "monsterverse", "dune", "dcu", "star_wars", "mcu"]
+    scan_order = ["spider_verse", "harry_potter", "monsterverse", "dune", "dcu", "star_wars", "mcu", "sonic", "one_piece", "got"] + [k for k in bible if k not in ("spider_verse", "harry_potter", "monsterverse", "dune", "dcu", "star_wars", "mcu", "sonic", "one_piece", "got")]
     ukey = None
     for k in scan_order:
         if k in bible and any(
