@@ -60,6 +60,21 @@ def is_marvel_universe(universe_slug, *texts):
 
 
 def _clean_for_tts(text):
+    text = text or ""
+    for _pat, _rep in (
+        (r"\bLatveria\b", "Lat-veer-ee-ah"),
+        (r"\bSokovia\b", "So-ko-vee-ah"),
+        (r"\bKamar-Taj\b", "Kah-mar Tahj"),
+        (r"\bArrakis\b", "Ah-rack-iss"),
+        (r"\bScytale\b", "Sky-tale"),
+        (r"\bTleilaxu\b", "Tlay-lack-soo"),
+        (r"\bChani\b", "Chah-nee"),
+        (r"\bGhanima\b", "Gah-nee-mah"),
+        (r"\bAhsoka\b", "Ah-so-kah"),
+        (r"\bCoruscant\b", "Kor-uh-sahnt"),
+        (r"\bTargaryen\b", "Tar-gair-ee-en"),
+    ):
+        text = re.sub(_pat, _rep, text, flags=re.IGNORECASE)
     s = re.sub(r"\bMCU\b", "M.C.U.", text)
     s = re.sub(r"\bDCU\b", "D.C.U.", s)
     s = re.sub(r"\bHBO\b", "H.B.O.", s)

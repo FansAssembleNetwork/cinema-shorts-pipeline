@@ -39,54 +39,54 @@ MARVEL_KEYWORDS = (
 # Tuple: (franchise, upcoming_title, release_date, tmdb_fallback, theory_angle, canon_facts)
 MARVEL_PRIORITY_POOL = [
     (
-        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Avengers: Endgame",
-        "Why Robert Downey Jr.'s Doctor Doom wears Tony Stark's face and how Endgame's time heist may have triggered his variant",
-        "Verified canon: Tony Stark sacrificed himself snapping away Thanos in Avengers: Endgame (2019). Avengers: Doomsday (releasing Dec 18, 2026) is a movie title—the villain is Victor von Doom (Doctor Doom), played by Robert Downey Jr. Never call the villain 'Doomsday'."
+        "Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 17, 2027", "Avengers: Endgame",
+        "Why Steve Rogers and the Stark Solutions Tony Stark variant are the only heroes who remember before Battleworld",
+        "Verified canon: Avengers: Doomsday (Dec 2026) ended with Robert Downey Jr.'s Doctor Doom forging Battleworld from multiverse fragments as God Emperor Doom, while a Tony Stark variant escaped an Incursion in a Stark Solutions ship and Steve Rogers fights as a gladiator remembering the old multiverse. Treat how they lead the rebellion in Avengers: Secret Wars (Dec 17, 2027) as a theory."
     ),
     (
-        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Loki",
-        "How Doctor Doom could target Loki's Yggdrasil timeline tree to reshape the multiverse into Battleworld",
-        "Verified canon: In the Loki Season 2 finale (2023), Loki destroyed the Temporal Loom, ascended to a throne at the End of Time, and holds the green glowing multiverse branches shaped like Yggdrasil. The Darkhold did NOT appear in Loki. Avengers: Doomsday is an unreleased movie—the villain is Doctor Doom."
+        "Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 17, 2027", "Captain America: Brave New World",
+        "What the Red Hulks riding dinosaurs in Battleworld's savage domain reveal about Doom's ruthless Might-is-Right rule",
+        "Verified canon: Avengers: Doomsday's post-credits scene reveals Red Hulks riding red dinosaurs resembling Devil Dinosaur across a savage Battleworld domain, and Joe Russo confirmed Battleworld runs on a brutal Might-is-Right hierarchy. Frame which heroes get exiled there in Avengers: Secret Wars as speculation."
     ),
     (
-        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Doctor Strange in the Multiverse of Madness",
-        "Clea's incursion warning to Doctor Strange and how it sets up the multiverse collapse in Avengers: Doomsday",
-        "Verified canon: In the Doctor Strange in the Multiverse of Madness (2022) mid-credits scene, Clea cuts open a glowing purple rift in New York City and tells Strange he caused an incursion as Strange's third eye opens. Treat what happens inside the Dark Dimension next as a theory."
+        "Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 17, 2027", "Spider-Man: No Way Home",
+        "Why Doctor Doom captured Tom Holland's Spider-Man before Battleworld and how Peter escapes to unlock Secret Wars",
+        "Verified canon: Near the end of Avengers: Doomsday, Doctor Doom captured Tom Holland's Spider-Man before creating Battleworld, sidelining him from the final battle. Frame Spider-Man's escape or alliance with the Tony Stark variant in Avengers: Secret Wars as a theory."
     ),
     (
-        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Shang-Chi and the Legend of the Ten Rings",
-        "The hidden cosmic beacon inside Shang-Chi's Ten Rings and Kamala Khan's Quantum Bands linking to Doctor Doom",
-        "Verified canon: In the Shang-Chi (2021) mid-credits scene, Wong, Bruce Banner, and Carol Danvers discover the Ten Rings are broadcasting a beacon signal to an unknown destination. In The Marvels (2023), Kamala Khan's twin Quantum Bands tear open a rift between realities."
+        "Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 17, 2027", "Fantastic Four: First Steps",
+        "Why Reed Richards preaches God Emperor Doom's gospel on Battleworld and whether he is secretly sabotaging Doom",
+        "Verified canon: At the end of Avengers: Doomsday, the MCU's Reed Richards preaches God Emperor Doom's new Battleworld order, inverting Hickman's comics where Reed leads the resistance. Frame Reed's hidden counter-plan in Avengers: Secret Wars as speculation."
     ),
     (
-        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "The Marvels",
-        "Monica Rambeau trapped in the X-Men universe with Beast and Binary setting up the Earth-616 collision",
-        "Verified canon: In The Marvels (2023) mid-credits scene, Monica Rambeau wakes in a white X-Men medical bay alongside Maria Rambeau as Binary and blue-furred Dr. Hank McCoy (Beast) wearing round glasses and a lab coat, who mentions Professor Charles Xavier. No Darkhold appeared here."
+        "Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 17, 2027", "X-Men '97",
+        "How Adam Driver's Mister Sinister as one of Doom's Battleworld Barons could hijack the post-Secret Wars X-Men reboot",
+        "Verified canon: Mister Sinister (Nathaniel Essex) is an immortal mutant geneticist obsessed with the Summers and Grey bloodlines, and reports link Adam Driver to Mister Sinister as one of Doom's Barons in Avengers: Secret Wars. Frame his post-Secret Wars mutant takeover as a theory."
     ),
     (
-        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Spider-Man: No Way Home",
-        "The forgotten drop of black Venom symbiote left behind in No Way Home and how it could bond to Peter Parker",
-        "Verified canon: In the Spider-Man: No Way Home (2021) mid-credits scene, Eddie Brock sits at a beach bar in Mexico before being pulled back to his universe, leaving one tiny living drop of black Venom symbiote crawling across the bar counter. Avengers: Doomsday is a movie title—the villain is Doctor Doom."
-    ),
-    (
-        "Marvel Cinematic Universe (MCU)", "Spider-Man: Brand New Day", "Jul 2026", "Spider-Man: No Way Home",
-        "The hidden loophole in Doctor Strange's memory spell from No Way Home that left Peter Parker's identity exposed",
-        "Verified canon: In Spider-Man: No Way Home (2021), Doctor Strange cast a spell making everyone forget Peter Parker exists, erasing MJ and Ned's personal memories of Peter while the world still remembers Spider-Man. Frame any hidden spell loophole strictly as a theory."
+        "Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 17, 2027", "Loki",
+        "How God Emperor Doom stole power from Loki's Yggdrasil multiverse tree and whether Loki still holds the reset switch",
+        "Verified canon: In the Loki Season 2 finale (2023), Loki ascended to the End of Time holding the green glowing multiverse branches. In Avengers: Doomsday (2026), Doctor Doom shattered the multiverse to build Battleworld. Treat Loki's counter-move in Avengers: Secret Wars as a theory."
     ),
     (
         "Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 17, 2027", "Deadpool & Wolverine",
-        "The Anchor Being rule from Deadpool & Wolverine and who Earth-616's true Anchor Being really is",
-        "Verified canon: In Deadpool & Wolverine (2024), TVA agent Paradox explains every timeline has an Anchor Being whose death slowly causes that universe to decay over thousands of years—Logan was Earth-10005's Anchor Being. Earth-616's Anchor Being has never been officially confirmed on screen."
+        "The Anchor Being rule from Deadpool & Wolverine and whether Earth 616's true Anchor Being can shatter Battleworld",
+        "Verified canon: In Deadpool & Wolverine (2024), TVA agent Paradox explains every timeline has an Anchor Being whose death causes slow universal decay—Logan was Earth 10005's Anchor Being, while Earth 616's Anchor Being remains unconfirmed. Frame how that rule breaks Battleworld in Avengers: Secret Wars as a theory."
     ),
     (
-        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Fantastic Four: First Steps",
-        "How the Fantastic Four's escape from Earth-828 into Earth-616 triggers Doctor Doom's arrival",
-        "Verified canon: Fantastic Four: First Steps (2025) takes place on retro-futuristic Earth-828 facing Galactus, and the Thunderbolts* (2025) post-credits scene shows the Fantastic Four's interdimensional spacecraft entering Earth-616 space. Treat Doctor Doom's next move as a theory."
+        "Marvel Cinematic Universe (MCU)", "Avengers: Secret Wars", "Dec 17, 2027", "Doctor Strange in the Multiverse of Madness",
+        "Could Scarlet Witch and Sheriff Strange be the only duo powerful enough to break God Emperor Doom's spell over Battleworld",
+        "Verified canon: In Hickman's 2015 Secret Wars comics, Doctor Strange serves as Battleworld's Sheriff alongside God Emperor Doom before helping surviving heroes rebel. Frame Scarlet Witch's return alongside Strange in Avengers: Secret Wars as speculation."
     ),
     (
-        "Marvel Cinematic Universe (MCU)", "Avengers: Doomsday", "Dec 18, 2026", "Thunderbolts*",
-        "Why Sentry's terrifying Void shadow powers could be the one wild card Doctor Doom cannot control",
-        "Verified canon: In Thunderbolts* (2025), Bob Reynolds unlocks immense golden superhuman powers as Sentry, paired with his dark shadow persona the Void that traps victims in shadow rooms. Treat any battle between Sentry and Doctor Doom in Avengers: Doomsday as speculation."
+        "Marvel Cinematic Universe (MCU)", "Your Friendly Neighborhood Spider-Man", "Jan 13, 2027", "Your Friendly Neighborhood Spider-Man",
+        "How the alien Venom symbiote in Your Friendly Neighborhood Spider-Man Season 2 corrupts Peter Parker's sophomore year",
+        "Verified canon: Your Friendly Neighborhood Spider-Man Season 2 premieres January 13, 2027 on Disney+, following Peter Parker's sophomore year in an alternate MCU timeline with Norman Osborn, Daredevil, and an alien symbiote teased in the trailer. Frame specific Season 2 twists as theory."
+    ),
+    (
+        "Marvel Cinematic Universe (MCU)", "Your Friendly Neighborhood Spider-Man", "Jan 13, 2027", "Your Friendly Neighborhood Spider-Man",
+        "Why Norman Osborn's secret mentorship in Your Friendly Neighborhood Spider-Man Season 2 leads straight to Green Goblin",
+        "Verified canon: In Your Friendly Neighborhood Spider-Man Season 1 (2025), Colman Domingo's Norman Osborn mentored Peter Parker at Oscorp while hiding darker ambitions; Season 2 debuts January 13, 2027 on Disney+. Frame Osborn's full Season 2 betrayal as speculation."
     ),
 ]
 
@@ -573,7 +573,7 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, fran
                 p2_upcoming = matched_entry[1]
                 p2_tmdb = matched_entry[3]
             elif is_marvel_slot:
-                p2_upcoming = "Avengers: Doomsday"
+                p2_upcoming = "Avengers: Secret Wars"
                 p2_tmdb = "Thunderbolts*" if ("sentry" in p2_extra.lower() or "void" in p2_extra.lower()) else "Avengers: Endgame"
             else:
                 p2_upcoming = pending["franchise"].split("(")[0].strip()
@@ -613,6 +613,16 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, fran
             return "Star Wars: The Rise of Skywalker"
         return (title_str or "").split("(")[0].strip()
 
+    def _is_archived_cal(c):
+        blob = " ".join(str(v) for v in (c or {}).values()).lower()
+        return any(tok in blob for tok in ("archive", "archived", "paused", "retired", "skip"))
+
+    archived_titles = {
+        (c.get("title") or "").strip().lower()
+        for c in calendar_items if _is_archived_cal(c) and (c.get("title") or "").strip()
+    }
+    active_cal = [c for c in calendar_items if not _is_archived_cal(c)]
+
     if ff:
         cal_hits = [
             c for c in calendar_items
@@ -639,16 +649,38 @@ def select_topic_packet(sheets_svc, slot_tag, cfg, past_entries, past_urls, fran
             angle = "Hidden scene clues, canon lore details, and grounded theories"
             canon_facts = _lookup_canon_facts(fran, up_title)
     elif is_marvel_slot:
-        fresh_marvel = [m for m in MARVEL_PRIORITY_POOL if not is_duplicate_topic(f"{m[1]} {m[4]}", "", recent_20, past_urls)]
-        fran, up_title, rel_date, tmdb_fb, angle, canon_facts = random.choice(fresh_marvel or MARVEL_PRIORITY_POOL)
+        marvel_cal = [
+            c for c in active_cal
+            if is_marvel_franchise(f"{c.get('franchise', '')} {c.get('title', '')}")
+        ]
+        hype_marvel_cal = [
+            c for c in marvel_cal
+            if any(w in " ".join(str(v) for v in c.values()).lower() for w in ("now", "hype", "tier 1", "airing"))
+        ] or marvel_cal
+        hype_titles = [(c.get("title") or "").strip().lower() for c in hype_marvel_cal if (c.get("title") or "").strip()]
+        allowed_pool = [
+            m for m in MARVEL_PRIORITY_POOL
+            if m[1].strip().lower() not in archived_titles
+            and not any(at in m[1].strip().lower() or m[1].strip().lower() in at for at in archived_titles)
+        ] or MARVEL_PRIORITY_POOL
+        hype_pool = [
+            m for m in allowed_pool
+            if any(ht in m[1].strip().lower() or m[1].strip().lower() in ht for ht in hype_titles)
+        ] if hype_titles else allowed_pool
+        target_pool = hype_pool or allowed_pool
+        fresh_marvel = [m for m in target_pool if not is_duplicate_topic(f"{m[1]} {m[4]}", "", recent_20, past_urls)]
+        fran, up_title, rel_date, tmdb_fb, angle, canon_facts = random.choice(fresh_marvel or target_pool)
     else:
         from shorts_growth_filters import match_active_franchise
         non_marvel_cal = [
-            c for c in calendar_items
+            c for c in active_cal
             if not is_marvel_franchise(f"{c.get('franchise', '')} {c.get('title', '')}")
             and match_active_franchise(f"{c.get('franchise', '')} {c.get('title', '')}") is not None
         ]
-        now_wave = [c for c in non_marvel_cal if "now" in c.get("launch_window", "").lower()]
+        now_wave = [
+            c for c in non_marvel_cal
+            if any(w in " ".join(str(v) for v in c.values()).lower() for w in ("now", "hype", "airing"))
+        ]
         pool = now_wave if now_wave else non_marvel_cal
         recent_titles_blob = " ".join(past_entries[-6:]).lower()
         unrepeated = [c for c in pool if c["title"].split(":")[0].strip().lower() not in recent_titles_blob]
